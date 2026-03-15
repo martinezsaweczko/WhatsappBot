@@ -3,19 +3,24 @@ package http_server
 import (
 	"context"
 	"fmt"
-	"net"
+	"log/slog"
 	"net/http"
+	"time"
 )
 
 // Server wraps the standard net/http server implementation
 type HTTPServerConfig struct {
-	Addr string
-    Port int
+	Addr         string
+	Port         int
+	Timeout      int
+	ReadTimeout  int
+	WriteTimeout int
+	Log          *slog.Logger
 }
 
 type HTTPServer struct {
-    httpServer *http.Server
-	listener   net.Listener
+	httpServer *http.Server
+	log        *slog.Logger
 }
 
 // New creates a new HTTP server on the specified port
@@ -24,27 +29,26 @@ func (h *HTTPServerConfig) New() *HTTPServer {
 
 	return &HTTPServer{
 		httpServer: &http.Server{
-			Addr:    addr,
-			Handler: http.NewServeMux(),
+			Addr:         addr,
+			Handler:      http.NewServeMux(),
+			ReadTimeout:  time.Duration(h.ReadTimeout) * time.Second,
+			WriteTimeout: time.Duration(h.WriteTimeout) * time.Second,
+			IdleTimeout:  time.Duration(h.Timeout) * time.Second,
 		},
+		log: h.Log,
 	}
 }
 
 // Start starts the HTTP server
 func (s *HTTPServer) Start() error {
-	listener, err := net.Listen("tcp", s.httpServer.Addr)
-	if err != nil {
-		return err
-	}
-	s.listener = listener
-
+	s.log.Info("Starting HTTP server", "address", s.httpServer.Addr, "timeout", s.httpServer.IdleTimeout, "read_timeout", s.httpServer.ReadTimeout, "write_timeout", s.httpServer.WriteTimeout)
 	go func() {
-		if err := s.httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
-			fmt.Printf("Server error: %v\n", err)
+		if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			s.log.Error("Server error", "error", err)
 		}
 	}()
 
-	fmt.Printf("HTTP server started on %s\n", s.httpServer.Addr)
+	s.log.Info("HTTP server started", "address", s.httpServer.Addr, "timeout", s.httpServer.IdleTimeout, "read_timeout", s.httpServer.ReadTimeout, "write_timeout", s.httpServer.WriteTimeout)
 	return nil
 }
 

@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -22,6 +22,7 @@ type App struct {
 	ctx    context.Context
 	config config.Config
 	server Server
+	log    *slog.Logger
 }
 
 func NewApp(cfg config.Config) *App {
@@ -33,6 +34,11 @@ func NewApp(cfg config.Config) *App {
 
 func (app *App) WithServer(server Server) *App {
 	app.server = server
+	return app
+}
+
+func (app *App) WithLog(log *slog.Logger) *App {
+	app.log = log
 	return app
 }
 
@@ -48,7 +54,7 @@ func (app *App) Run() error {
 
 	// Wait for signal
 	sig := <-sigChan
-	fmt.Printf("Received signal: %v\n", sig)
+	app.log.Info("Received shutdown signal", "signal", sig)
 
 	// Create a context with timeout for graceful shutdown
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -56,9 +62,9 @@ func (app *App) Run() error {
 
 	// Gracefully shut down the server
 	if err := app.server.Stop(shutdownCtx); err != nil {
-		fmt.Printf("Error during shutdown: %v\n", err)
+		app.log.Error("Error during shutdown", "error", err)
 	} else {
-		fmt.Println("Server shut down gracefully")
+		app.log.Info("Server shut down gracefully")
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
+	"os"
 
 	"github.com/martinezsaweczko/WhatsappBot/app"
 	"github.com/martinezsaweczko/WhatsappBot/config"
@@ -19,23 +21,48 @@ import (
 func main() {
 
 	// Create an instance of the application
-	cfg := config.LoadConfig()
-	httpConf := &http_server.HTTPServerConfig{
-		Addr: cfg.HttpServer.Address,
-		Port: cfg.HttpServer.Port,
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		fmt.Printf("Configuration error: %v\n", err)
+		os.Exit(1)
 	}
+
+	// Create logger with config options
+	file, errFile := logFilePath(cfg.Log.FilePath)
+	if errFile != nil {
+		fmt.Printf("Error opening log file: %v\n", errFile)
+		os.Exit(1)
+	}
+
+	defer file.Close()
+
+	logLevel := parseLogLevel(cfg.Log.Level)
+	log := slog.New(slog.NewTextHandler(file, &slog.HandlerOptions{Level: logLevel}))
+
+	httpConf := &http_server.HTTPServerConfig{
+		Addr:         cfg.HttpServer.Address,
+		Port:         cfg.HttpServer.Port,
+		Timeout:      cfg.HttpServer.Timeout,
+		ReadTimeout:  cfg.HttpServer.ReadTimeout,
+		WriteTimeout: cfg.HttpServer.WriteTimeout,
+		Log:          log,
+	}
+
+	log.Info("Configuration loaded", "http_address", httpConf.Addr, "http_port", httpConf.Port, "http_timeout", httpConf.Timeout, "http_read_timeout", httpConf.ReadTimeout, "http_write_timeout", httpConf.WriteTimeout, "log_level", cfg.Log.Level, "log_file_path", cfg.Log.FilePath)
 
 	//httpServer is an implementation of the Server interface defined in the app package
 	httpServer := httpConf.New()
-	app := app.NewApp(*cfg).WithServer(httpServer)
+
+	app := app.NewApp(*cfg).WithServer(httpServer).WithLog(log)
 
 	// Run the application
-	err := app.Run()
-	if err != nil {
-		fmt.Printf("Application error: %v\n", err)
+	errApp := app.Run()
+	if errApp != nil {
+		log.Error("Application error", "error", errApp)
+		os.Exit(1)
 	}
 
-	fmt.Println("Application terminated")
+	log.Info("Application terminated")
 
 	// ctx := context.Background()
 	// // Create a device store to store session data in SQLite
@@ -85,4 +112,26 @@ func main() {
 	// <-c
 
 	// client.Disconnect()
+}
+
+func parseLogLevel(level string) slog.Level {
+	switch level {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo // Default to info if invalid level is provided
+	}
+}
+
+func logFilePath(filePath string) (*os.File, error) {
+	if filePath == "stdout" {
+		return os.Stdout, nil
+	}
+	return os.OpenFile(filePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
 }
