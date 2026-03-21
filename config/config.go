@@ -7,6 +7,7 @@ import (
 type Config struct {
 	HttpServer ServerConfig
 	Log        LogConfig
+	O11        O11Config
 }
 
 type ConfigError struct {
@@ -34,6 +35,10 @@ func LoadConfig() (*Config, *ConfigError) {
 	var logLevel string
 	var logFilePath string
 
+	// Define command-line flags for O11 configuration
+	var o11TracerEndpoint string
+	var o11PrometheusPath string
+
 	// Flags server
 	flag.StringVar(&serverAddress, "http-address", "localhost", "HTTP server address")
 	flag.IntVar(&serverPort, "http-port", 8080, "HTTP server port")
@@ -44,6 +49,10 @@ func LoadConfig() (*Config, *ConfigError) {
 	// Flags log
 	flag.StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 	flag.StringVar(&logFilePath, "log-file-path", "stdout", "Log file path (default is stdout)")
+
+	//O11 flags
+	flag.StringVar(&o11TracerEndpoint, "o11-tracer-endpoint", "", "OpenTelemetry tracer endpoint (gRPC, without http:// or https://)")
+	flag.StringVar(&o11PrometheusPath, "o11-prometheus-path", "/metrics", "OpenTelemetry Prometheus metrics path (default is /metrics)")
 
 	flag.Parse()
 
@@ -61,6 +70,18 @@ func LoadConfig() (*Config, *ConfigError) {
 	config.Log.FilePath = logFilePath
 
 	if err := config.Log.validate(); err != nil {
+		listErrors = append(listErrors, err)
+	}
+
+	// Set O11 configuration
+	o11Conf := &O11Config{
+		TracerEndpoint: o11TracerEndpoint,
+		PrometheusPath: o11PrometheusPath,
+	}
+
+	config.O11 = *o11Conf
+
+	if err := o11Conf.Validate(); err != nil {
 		listErrors = append(listErrors, err)
 	}
 

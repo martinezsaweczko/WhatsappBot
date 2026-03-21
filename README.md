@@ -7,8 +7,9 @@ Whatsapp Bot for internal usage
 * Create a simple HTTP server that listens for incoming requests and responds with a message.
 
 ##TODO - Next
-* Finish configuration management (o11,authorization)
+* Finish configuration management (authorization)
 * Create endpoints for receiving messages and sending responses
+* Implement swagger documentation for the API
 
 
 ## How to Manage Go Version on Linux

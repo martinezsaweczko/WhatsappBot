@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/martinezsaweczko/WhatsappBot/config"
+	"github.com/martinezsaweczko/WhatsappBot/http/handlers"
+	"github.com/martinezsaweczko/WhatsappBot/o11"
 )
 
 // Server defines the interface for any HTTP server implementation
@@ -16,13 +19,20 @@ import (
 type Server interface {
 	Start() error
 	Stop(ctx context.Context) error
+	Handle(pattern string, handler http.Handler)
+}
+
+type Handlers struct {
+	metricsHandler *handlers.MetricsHandler
 }
 
 type App struct {
-	ctx    context.Context
-	config config.Config
-	server Server
-	log    *slog.Logger
+	ctx           context.Context
+	config        config.Config
+	server        Server
+	log           *slog.Logger
+	observability o11.ObservabilityInst
+	handlers      *Handlers
 }
 
 func NewApp(cfg config.Config) *App {
@@ -42,11 +52,25 @@ func (app *App) WithLog(log *slog.Logger) *App {
 	return app
 }
 
+// WithObservability allows setting up observability providers (tracing, metrics) and returns the app instance for chaining
+func (app *App) WithObservability(observability o11.ObservabilityInst) *App {
+	// Set up OpenTelemetry providers here if needed
+	app.observability = observability
+	return app
+}
+
 func (app *App) Run() error {
+	// Initialize handlers and register routes before starting the server
+	app.initHandlers()
+
 	// Start the server
 	if err := app.server.Start(); err != nil {
 		return err
 	}
+
+	// Initialize handlers and register routes before starting the server
+	app.initHandlers()
+	app.registerRoutes()
 
 	// Setup signal handling for graceful shutdown
 	sigChan := make(chan os.Signal, 1)

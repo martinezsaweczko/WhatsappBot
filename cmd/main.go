@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"github.com/martinezsaweczko/WhatsappBot/app"
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/http_server"
+	"github.com/martinezsaweczko/WhatsappBot/o11"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -18,8 +20,17 @@ import (
 // 	}
 // }
 
+// Buildinfo variables set via LDFlags in the Makefile
+var (
+	version   string
+	buildTime string
+	appName   string
+)
+
 func main() {
 
+	// Create context for the application
+	ctx := context.Background()
 	// Create an instance of the application
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -48,12 +59,27 @@ func main() {
 		Log:          log,
 	}
 
+	// Print build info and configuration details to the log
+	log.Info("Build Info information", "version", version, "build_time", buildTime, "app_name", appName)
 	log.Info("Configuration loaded", "http_address", httpConf.Addr, "http_port", httpConf.Port, "http_timeout", httpConf.Timeout, "http_read_timeout", httpConf.ReadTimeout, "http_write_timeout", httpConf.WriteTimeout, "log_level", cfg.Log.Level, "log_file_path", cfg.Log.FilePath)
+
+	// Set up OpenTelemetry providers.
+	otelShutdown, observabilityInst, otelErr := o11.SetupOTelSDK(ctx, &cfg.O11)
+	if otelErr != nil {
+		log.Error("OpenTelemetry setup error", "error", otelErr)
+		os.Exit(1)
+	}
+	if otelErr != nil {
+		log.Error("OpenTelemetry setup error", "error", otelErr)
+		os.Exit(1)
+	}
+
+	defer otelShutdown(ctx)
 
 	//httpServer is an implementation of the Server interface defined in the app package
 	httpServer := httpConf.New()
 
-	app := app.NewApp(*cfg).WithServer(httpServer).WithLog(log)
+	app := app.NewApp(*cfg).WithServer(httpServer).WithLog(log).WithObservability(observabilityInst)
 
 	// Run the application
 	errApp := app.Run()

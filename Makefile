@@ -1,7 +1,16 @@
+
+# Makefile for building and managing the Go application
+# Set LDFlags for versioning and build information
+VERSION := $(shell git describe --tags --always)
+BUILD_TIME := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
+APP_NAME := whatsappbot
+LDFLAGS := -X main.version=$(VERSION) -X main.buildTime=$(BUILD_TIME) -X main.appName=$(APP_NAME)
+
+
 .PHONY: build check clean
 
-build:
-	go build -o build/main cmd/main.go
+build: check
+	go build -ldflags "$(LDFLAGS)" -o build/main cmd/main.go
 
 check:
 	go vet ./...
