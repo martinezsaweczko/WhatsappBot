@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/gofrs/uuid"
 	"github.com/martinezsaweczko/WhatsappBot/app"
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/http_server"
@@ -39,7 +40,7 @@ func main() {
 	}
 
 	// Create logger with config options
-	file, errFile := logFilePath(cfg.Log.FilePath)
+	file, errFile := config.LogFilePath(cfg.Log.FilePath)
 	if errFile != nil {
 		fmt.Printf("Error opening log file: %v\n", errFile)
 		os.Exit(1)
@@ -47,8 +48,12 @@ func main() {
 
 	defer file.Close()
 
-	logLevel := parseLogLevel(cfg.Log.Level)
+	logLevel := config.ParseLogLevel(cfg.Log.Level)
 	log := slog.New(slog.NewTextHandler(file, &slog.HandlerOptions{Level: logLevel}))
+
+	// Group execution UUID for all logs in this run
+	executionID, _ := uuid.NewV4()
+	log = log.With("execution_id", executionID)
 
 	httpConf := &http_server.HTTPServerConfig{
 		Addr:         cfg.HttpServer.Address,
@@ -65,10 +70,6 @@ func main() {
 
 	// Set up OpenTelemetry providers.
 	otelShutdown, observabilityInst, otelErr := o11.SetupOTelSDK(ctx, &cfg.O11)
-	if otelErr != nil {
-		log.Error("OpenTelemetry setup error", "error", otelErr)
-		os.Exit(1)
-	}
 	if otelErr != nil {
 		log.Error("OpenTelemetry setup error", "error", otelErr)
 		os.Exit(1)
@@ -138,26 +139,4 @@ func main() {
 	// <-c
 
 	// client.Disconnect()
-}
-
-func parseLogLevel(level string) slog.Level {
-	switch level {
-	case "debug":
-		return slog.LevelDebug
-	case "info":
-		return slog.LevelInfo
-	case "warn":
-		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo // Default to info if invalid level is provided
-	}
-}
-
-func logFilePath(filePath string) (*os.File, error) {
-	if filePath == "stdout" {
-		return os.Stdout, nil
-	}
-	return os.OpenFile(filePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
 }

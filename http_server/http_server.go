@@ -60,14 +60,9 @@ func (s *HTTPServer) Stop(ctx context.Context) error {
 	return nil
 }
 
-// RegisterHandler registers an HTTP handler for a path
-func (s *HTTPServer) RegisterHandler(path string, handler http.Handler) {
-	if mux, ok := s.httpServer.Handler.(*http.ServeMux); ok {
-		mux.Handle(path, handler)
-	}
-}
-
 // Handle implements the Server interface for routing
 func (s *HTTPServer) Handle(pattern string, handler http.Handler) {
-	s.RegisterHandler(pattern, handler)
+	if mux, ok := s.httpServer.Handler.(*http.ServeMux); ok {
+		mux.Handle(pattern, handler)
+	}
 }

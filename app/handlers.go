@@ -10,9 +10,9 @@ func (app *App) initHandlers() {
 
 	// Initialize metrics handler
 	metricsHandlerConf := handlers.MetricsHandlerConfig{
-		Log:          app.log,
-		Obervability: app.observability,
-		Cfg:          app.config,
+		Log:           app.log,
+		Observability: app.observability,
+		Cfg:           app.config,
 	}
 
 	app.handlers = &Handlers{}
@@ -25,6 +25,7 @@ func (app *App) registerRoutes() {
 
 	// Register metrics handler
 	if app.config.O11.PrometheusPath != "" {
+		app.log.Info("Registering metrics handler", "path", app.config.O11.PrometheusPath)
 		app.handlers.metricsHandler.RegisterRoutes(app.server, promhttp.Handler())
 	}
 }

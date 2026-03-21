@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,4 +35,28 @@ func (l *LogConfig) validate() error {
 	}
 
 	return nil
+}
+
+// ParseLogLevel converts a string log level to slog.Level
+func ParseLogLevel(level string) slog.Level {
+	switch level {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo // Default to info if invalid level is provided
+	}
+}
+
+// LogFilePath opens the log file for writing, or returns stdout if "stdout" is specified
+func LogFilePath(filePath string) (*os.File, error) {
+	if filePath == "stdout" {
+		return os.Stdout, nil
+	}
+	return os.OpenFile(filePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
 }

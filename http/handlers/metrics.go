@@ -17,34 +17,27 @@ type Router interface {
 }
 
 type MetricsHandlerConfig struct {
-	Log          *slog.Logger
-	Obervability o11.ObservabilityInst
-	Cfg          config.Config
+	Log           *slog.Logger
+	Observability o11.ObservabilityInst
+	Cfg           config.Config
 }
 
 type MetricsHandler struct {
-	log          *slog.Logger
-	obervability o11.ObservabilityInst
-	cfg          config.Config
+	log           *slog.Logger
+	observability o11.ObservabilityInst
+	cfg           config.Config
 }
 
 // NewMetricsHandler creates a new metrics handler
 func (m *MetricsHandlerConfig) NewMetricsHandler() *MetricsHandler {
 	// This is a wrapper to simplify imports in the app package
 	metricsHandler := &MetricsHandler{
-		log:          m.Log,
-		obervability: m.Obervability,
-		cfg:          m.Cfg,
+		log:           m.Log,
+		observability: m.Observability,
+		cfg:           m.Cfg,
 	}
 	return metricsHandler
 }
-
-// ServeHTTP implements the http.Handler interface
-// func (m *MetricsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-// 	// This will be handled by the actual prometheus handler passed to registerRoutes
-// 	w.WriteHeader(http.StatusOK)
-// 	w.Write([]byte("OK"))
-// }
 
 // Register the routes for the metrics handler
 func (m *MetricsHandler) RegisterRoutes(router Router, handler http.Handler) {

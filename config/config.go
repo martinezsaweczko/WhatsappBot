@@ -2,6 +2,8 @@ package config
 
 import (
 	"flag"
+	"fmt"
+	"strings"
 )
 
 type Config struct {
@@ -13,6 +15,21 @@ type Config struct {
 type ConfigError struct {
 	Message        string
 	AppendedErrors []error
+}
+
+// Error implements the error interface for ConfigError
+// It formats all validation errors into a single error message
+func (ce *ConfigError) Error() string {
+	if len(ce.AppendedErrors) == 0 {
+		return ce.Message
+	}
+
+	var errMessages []string
+	for _, err := range ce.AppendedErrors {
+		errMessages = append(errMessages, err.Error())
+	}
+
+	return fmt.Sprintf("%s:\n  - %s", ce.Message, strings.Join(errMessages, "\n  - "))
 }
 
 // Load configuration from file or environment variables
@@ -52,7 +69,7 @@ func LoadConfig() (*Config, *ConfigError) {
 
 	//O11 flags
 	flag.StringVar(&o11TracerEndpoint, "o11-tracer-endpoint", "", "OpenTelemetry tracer endpoint (gRPC, without http:// or https://)")
-	flag.StringVar(&o11PrometheusPath, "o11-prometheus-path", "/metrics", "OpenTelemetry Prometheus metrics path (default is /metrics)")
+	flag.StringVar(&o11PrometheusPath, "o11-prometheus-path", "", "OpenTelemetry Prometheus metrics path (default is /metrics)")
 
 	flag.Parse()
 

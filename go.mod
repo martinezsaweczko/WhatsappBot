@@ -3,6 +3,7 @@ module github.com/martinezsaweczko/WhatsappBot
 go 1.26.1
 
 require (
+	github.com/gofrs/uuid v4.4.0+incompatible
 	github.com/mattn/go-sqlite3 v1.14.34
 	github.com/prometheus/client_golang v1.23.2
 	go.opentelemetry.io/otel v1.42.0

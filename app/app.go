@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -60,35 +61,40 @@ func (app *App) WithObservability(observability o11.ObservabilityInst) *App {
 }
 
 func (app *App) Run() error {
-	// Initialize handlers and register routes before starting the server
-	app.initHandlers()
-
-	// Start the server
-	if err := app.server.Start(); err != nil {
-		return err
+	// Validate required dependencies
+	if app.server == nil {
+		return fmt.Errorf("server dependency is required: use WithServer() to inject it")
+	}
+	if app.log == nil {
+		return fmt.Errorf("logger dependency is required: use WithLog() to inject it")
 	}
 
 	// Initialize handlers and register routes before starting the server
 	app.initHandlers()
 	app.registerRoutes()
 
+	if err := app.server.Start(); err != nil {
+		return err
+	}
+
 	// Setup signal handling for graceful shutdown
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
-	// Wait for signal
+	// Wait for termination signal
 	sig := <-sigChan
 	app.log.Info("Received shutdown signal", "signal", sig)
 
-	// Create a context with timeout for graceful shutdown
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Perform graceful shutdown with timeout
+	shutdownCtx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
 	defer cancel()
 
-	// Gracefully shut down the server
+	app.log.Info("Starting graceful server shutdown")
 	if err := app.server.Stop(shutdownCtx); err != nil {
-		app.log.Error("Error during shutdown", "error", err)
-	} else {
-		app.log.Info("Server shut down gracefully")
+		app.log.Error("Error during server shutdown", "error", err)
+		return err
 	}
+
+	app.log.Info("Server shut down gracefully")
 	return nil
 }
