@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/martinezsaweczko/WhatsappBot/config"
+	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
 )
 
@@ -15,14 +16,14 @@ type Handler = http.Handler
 
 type MetricsHandlerConfig struct {
 	Log           *slog.Logger
-	Observability o11.ObservabilityInst
-	Cfg           config.Config
+	Observability *o11.ObservabilityInst
+	Cfg           *config.Config
 }
 
 type MetricsHandler struct {
 	log           *slog.Logger
-	observability o11.ObservabilityInst
-	cfg           config.Config
+	observability *o11.ObservabilityInst
+	cfg           *config.Config
 }
 
 // NewMetricsHandler creates a new metrics handler
@@ -37,9 +38,13 @@ func (m *MetricsHandlerConfig) NewMetricsHandler() *MetricsHandler {
 }
 
 // Register the routes for the metrics handler
-func (m *MetricsHandler) RegisterRoutes(router Router, handler http.Handler) {
+func (m *MetricsHandler) RegisterRoutes(router Router, handler http.Handler, middlewares ...middleware.Middleware) {
 	// Register the metrics handler route
 	if m.cfg.O11.PrometheusPath != "" {
-		router.Handle(m.cfg.O11.PrometheusPath, handler)
+		if len(middlewares) > 0 {
+			router.HandleWithMiddleware(m.cfg.O11.PrometheusPath, handler, middlewares...)
+		} else {
+			router.Handle(m.cfg.O11.PrometheusPath, handler)
+		}
 	}
 }

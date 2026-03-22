@@ -12,6 +12,8 @@ import (
 
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/http/handlers"
+	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
+	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
 )
 
@@ -22,6 +24,8 @@ type Server interface {
 	Stop(ctx context.Context) error
 	Handle(pattern string, handler http.Handler)
 	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+	HandleWithMiddleware(pattern string, handler http.Handler, middlewares ...middleware.Middleware)
+	HandleFuncWithMiddleware(pattern string, handler func(http.ResponseWriter, *http.Request), middlewares ...middleware.Middleware)
 }
 
 type Handlers struct {
@@ -32,14 +36,16 @@ type Handlers struct {
 
 type App struct {
 	ctx           context.Context
-	config        config.Config
+	config        *config.Config
 	server        Server
 	log           *slog.Logger
-	observability o11.ObservabilityInst
+	observability *o11.ObservabilityInst
 	handlers      *Handlers
+	buildInfo     model.BuildInfo
+	basePath      string
 }
 
-func NewApp(cfg config.Config) *App {
+func NewApp(cfg *config.Config) *App {
 	return &App{
 		config: cfg,
 		ctx:    context.Background(),
@@ -57,9 +63,21 @@ func (app *App) WithLog(log *slog.Logger) *App {
 }
 
 // WithObservability allows setting up observability providers (tracing, metrics) and returns the app instance for chaining
-func (app *App) WithObservability(observability o11.ObservabilityInst) *App {
+func (app *App) WithObservability(observability *o11.ObservabilityInst) *App {
 	// Set up OpenTelemetry providers here if needed
 	app.observability = observability
+	return app
+}
+
+// WithBuildInfo sets the build information and returns the app instance for chaining
+func (app *App) WithBuildInfo(buildInfo model.BuildInfo) *App {
+	app.buildInfo = buildInfo
+	return app
+}
+
+// WithBasePath sets the base path for all routes and returns the app instance for chaining
+func (app *App) WithBasePath(basePath string) *App {
+	app.basePath = basePath
 	return app
 }
 
@@ -73,7 +91,9 @@ func (app *App) Run() error {
 	}
 
 	// Initialize handlers and register routes before starting the server
-	app.initHandlers()
+	if err := app.initHandlers(); err != nil {
+		return fmt.Errorf("failed to initialize handlers: %w", err)
+	}
 	app.registerRoutes()
 
 	if err := app.server.Start(); err != nil {

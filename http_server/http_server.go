@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 )
 
 // Server wraps the standard net/http server implementation
@@ -20,17 +22,20 @@ type HTTPServerConfig struct {
 
 type HTTPServer struct {
 	httpServer *http.Server
+	mux        *http.ServeMux
 	log        *slog.Logger
 }
 
 // New creates a new HTTP server on the specified port
 func (h *HTTPServerConfig) New() *HTTPServer {
 	addr := fmt.Sprintf("%s:%d", h.Addr, h.Port)
+	mux := http.NewServeMux()
 
 	return &HTTPServer{
+		mux: mux,
 		httpServer: &http.Server{
 			Addr:         addr,
-			Handler:      http.NewServeMux(),
+			Handler:      mux,
 			ReadTimeout:  time.Duration(h.ReadTimeout) * time.Second,
 			WriteTimeout: time.Duration(h.WriteTimeout) * time.Second,
 			IdleTimeout:  time.Duration(h.Timeout) * time.Second,
@@ -72,4 +77,20 @@ func (s *HTTPServer) HandleFunc(pattern string, handler func(http.ResponseWriter
 	if mux, ok := s.httpServer.Handler.(*http.ServeMux); ok {
 		mux.HandleFunc(pattern, handler)
 	}
+}
+
+// HandleWithMiddleware registers a handler with specific middleware
+// The middleware will be applied in order (first to last)
+// Example: server.HandleWithMiddleware("/api/users", handler, loggingMiddleware, authMiddleware)
+func (s *HTTPServer) HandleWithMiddleware(pattern string, handler http.Handler, middlewares ...middleware.Middleware) {
+	wrapped := middleware.Chain(handler, middlewares...)
+	s.Handle(pattern, wrapped)
+}
+
+// HandleFuncWithMiddleware registers a handler function with specific middleware
+// The middleware will be applied in order (first to last)
+// Example: server.HandleFuncWithMiddleware("/api/version", versionHandler, loggingMiddleware)
+func (s *HTTPServer) HandleFuncWithMiddleware(pattern string, handler func(http.ResponseWriter, *http.Request), middlewares ...middleware.Middleware) {
+	wrapped := middleware.Chain(http.HandlerFunc(handler), middlewares...)
+	s.Handle(pattern, wrapped)
 }

@@ -5,20 +5,21 @@ import (
 	"net/http"
 
 	"github.com/martinezsaweczko/WhatsappBot/config"
+	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
 )
 
 // Router defines the interface for registering routes
 type SwaggerHandlerConfig struct {
 	Log           *slog.Logger
-	Observability o11.ObservabilityInst
-	Cfg           config.Config
+	Observability *o11.ObservabilityInst
+	Cfg           *config.Config
 }
 
 type SwaggerHandler struct {
 	log           *slog.Logger
-	observability o11.ObservabilityInst
-	cfg           config.Config
+	observability *o11.ObservabilityInst
+	cfg           *config.Config
 }
 
 // NewSwaggerHandler creates a new swagger handler
@@ -33,7 +34,11 @@ func (s *SwaggerHandlerConfig) NewSwaggerHandler() *SwaggerHandler {
 }
 
 // Register the routes for the swagger handler
-func (s *SwaggerHandler) RegisterRoutes(router Router, handler http.Handler) {
+func (s *SwaggerHandler) RegisterRoutes(router Router, handler http.Handler, middlewares ...middleware.Middleware) {
 	// Register the swagger handler route with wildcard to serve swagger files
-	router.Handle("GET /swagger/", handler)
+	if len(middlewares) > 0 {
+		router.HandleWithMiddleware("GET /swagger/", handler, middlewares...)
+	} else {
+		router.Handle("GET /swagger/", handler)
+	}
 }

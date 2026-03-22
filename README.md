@@ -1,6 +1,6 @@
-# WhatsappBot
+# Go Api Template
 
-Whatsapp Bot for internal usage
+Template for building a REST API in Go with a clean architecture, configuration management, logging, and observability.
 
 
 ##So far
@@ -8,7 +8,7 @@ Whatsapp Bot for internal usage
 
 ##TODO - Next
 * Finish configuration management (authorization)
-* Create endpoints for receiving messages and sending responses
+
 
 
 

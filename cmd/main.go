@@ -27,10 +27,12 @@ import (
 	"os"
 
 	"github.com/gofrs/uuid"
+
 	"github.com/martinezsaweczko/WhatsappBot/app"
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/docs"
 	"github.com/martinezsaweczko/WhatsappBot/http_server"
+	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -103,7 +105,17 @@ func main() {
 	//httpServer is an implementation of the Server interface defined in the app package
 	httpServer := httpConf.New()
 
-	app := app.NewApp(*cfg).WithServer(httpServer).WithLog(log).WithObservability(observabilityInst)
+	// Build app with all dependencies injected
+	app := app.NewApp(cfg).
+		WithServer(httpServer).
+		WithLog(log).
+		WithObservability(&observabilityInst).
+		WithBuildInfo(model.BuildInfo{
+			Version:   version,
+			BuildTime: buildTime,
+			AppName:   appName,
+		}).
+		WithBasePath("/api/v1")
 
 	// Run the application
 	errApp := app.Run()

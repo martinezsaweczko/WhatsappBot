@@ -11,16 +11,17 @@ import (
 	"go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/exporters/stdout/stdoutlog"
 	"go.opentelemetry.io/otel/log/global"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/log"
-	"go.opentelemetry.io/otel/sdk/metric"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/trace"
 )
 
 type ObservabilityInst struct {
-	Trace *trace.TracerProvider
-	Meter *metric.MeterProvider
+	Trace         *trace.TracerProvider
+	MeterProvider metric.MeterProvider
 }
 
 // SetupOTelSDK bootstraps the OpenTelemetry pipeline.
@@ -78,12 +79,15 @@ func SetupOTelSDK(ctx context.Context, config *config.O11Config) (func(context.C
 		}
 		shutdownFuncs = append(shutdownFuncs, meterProvider.Shutdown)
 		otel.SetMeterProvider(meterProvider)
-		observabilityInst.Meter = meterProvider
+
 	} else {
 		noopMeterProvider := noop.NewMeterProvider()
+
 		otel.SetMeterProvider(noopMeterProvider)
-		observabilityInst.Meter = nil
+
 	}
+
+	observabilityInst.MeterProvider = otel.GetMeterProvider()
 
 	// Set up logger provider.
 	loggerProvider, err := newLoggerProvider()
@@ -126,7 +130,7 @@ func newTracerProvider(ctx context.Context, tracerEndpoint string) (*trace.Trace
 	return tracerProvider, nil
 }
 
-func newMeterProvider() (*metric.MeterProvider, error) {
+func newMeterProvider() (*sdkmetric.MeterProvider, error) {
 	// metricExporter, err := stdoutmetric.New(stdoutmetric.WithPrettyPrint())
 	// if err != nil {
 	// 	return nil, err
@@ -140,7 +144,7 @@ func newMeterProvider() (*metric.MeterProvider, error) {
 		return nil, err
 	}
 
-	meterProvider := metric.NewMeterProvider(metric.WithReader(exporter))
+	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter))
 	return meterProvider, nil
 }
 
