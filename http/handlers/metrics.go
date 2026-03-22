@@ -12,9 +12,6 @@ import (
 type Handler = http.Handler
 
 // Router defines the interface for registering routes
-type Router interface {
-	Handle(pattern string, handler http.Handler)
-}
 
 type MetricsHandlerConfig struct {
 	Log           *slog.Logger

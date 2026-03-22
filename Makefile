@@ -9,7 +9,7 @@ LDFLAGS := -X main.version=$(VERSION) -X main.buildTime=$(BUILD_TIME) -X main.ap
 
 .PHONY: build check clean
 
-build: check
+build: clean swagger check
 	go build -ldflags "$(LDFLAGS)" -o build/main cmd/main.go
 
 check:
@@ -18,11 +18,18 @@ check:
 	govulncheck ./...
 	go mod tidy
 
-clean:
+
+clean: clean-swagger
 	rm -rf build
+
+clean-swagger:
+	rm -rf docs
 
 run: build
 	./build/main
 
 vulncheck:
 	govulncheck ./...
+
+swagger:
+	mkdir -p docs && swag init -g cmd/main.go -o docs

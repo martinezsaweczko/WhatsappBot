@@ -1,5 +1,25 @@
 package main
 
+// @title           Swagger Example API
+// @version         1.0
+// @description     This is a sample server celler server.
+// @termsOfService  http://swagger.io/terms/
+
+// @contact.name   API Support
+// @contact.url    http://www.swagger.io/support
+// @contact.email  support@swagger.io
+
+// @license.name  Apache 2.0
+// @license.url   http://www.apache.org/licenses/LICENSE-2.0.html
+
+// @host      localhost:8080
+// @BasePath  /api/v1
+
+// @securityDefinitions.basic  BasicAuth
+
+// @externalDocs.description  OpenAPI
+// @externalDocs.url          https://swagger.io/resources/open-api/
+
 import (
 	"context"
 	"fmt"
@@ -9,17 +29,11 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/martinezsaweczko/WhatsappBot/app"
 	"github.com/martinezsaweczko/WhatsappBot/config"
+	"github.com/martinezsaweczko/WhatsappBot/docs"
 	"github.com/martinezsaweczko/WhatsappBot/http_server"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
 	_ "github.com/mattn/go-sqlite3"
 )
-
-// func eventHandler(evt interface{}) {
-// 	switch v := evt.(type) {
-// 	case *events.Message:
-// 		fmt.Println("Received a message!", v.Message.GetConversation())
-// 	}
-// }
 
 // Buildinfo variables set via LDFlags in the Makefile
 var (
@@ -76,6 +90,15 @@ func main() {
 	}
 
 	defer otelShutdown(ctx)
+
+	// Set programatically swagger info
+	// programmatically set swagger info
+	docs.SwaggerInfo.Title = "Go Api Template"
+	docs.SwaggerInfo.Description = "Template API"
+	docs.SwaggerInfo.Version = "1.0"
+	docs.SwaggerInfo.Host = fmt.Sprintf("%s:%d", httpConf.Addr, httpConf.Port)
+	docs.SwaggerInfo.BasePath = "/api/v1"
+	docs.SwaggerInfo.Schemes = []string{"http", "https"}
 
 	//httpServer is an implementation of the Server interface defined in the app package
 	httpServer := httpConf.New()

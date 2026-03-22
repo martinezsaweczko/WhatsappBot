@@ -21,10 +21,13 @@ type Server interface {
 	Start() error
 	Stop(ctx context.Context) error
 	Handle(pattern string, handler http.Handler)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
 
 type Handlers struct {
 	metricsHandler *handlers.MetricsHandler
+	versionHandler *handlers.VersionHandler
+	swaggerHandler *handlers.SwaggerHandler
 }
 
 type App struct {

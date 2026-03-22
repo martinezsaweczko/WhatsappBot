@@ -9,7 +9,7 @@ Whatsapp Bot for internal usage
 ##TODO - Next
 * Finish configuration management (authorization)
 * Create endpoints for receiving messages and sending responses
-* Implement swagger documentation for the API
+
 
 
 ## How to Manage Go Version on Linux

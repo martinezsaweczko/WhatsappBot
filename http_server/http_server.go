@@ -66,3 +66,10 @@ func (s *HTTPServer) Handle(pattern string, handler http.Handler) {
 		mux.Handle(pattern, handler)
 	}
 }
+
+// HandleFunc implements the Server interface for routing functions
+func (s *HTTPServer) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	if mux, ok := s.httpServer.Handler.(*http.ServeMux); ok {
+		mux.HandleFunc(pattern, handler)
+	}
+}
