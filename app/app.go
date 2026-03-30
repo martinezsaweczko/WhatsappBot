@@ -15,6 +15,7 @@ import (
 	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
+	"github.com/martinezsaweczko/WhatsappBot/services"
 )
 
 // Server defines the interface for any HTTP server implementation
@@ -29,20 +30,24 @@ type Server interface {
 }
 
 type Handlers struct {
-	metricsHandler *handlers.MetricsHandler
-	versionHandler *handlers.VersionHandler
-	swaggerHandler *handlers.SwaggerHandler
+	metricsHandler      *handlers.MetricsHandler
+	versionHandler      *handlers.VersionHandler
+	swaggerHandler      *handlers.SwaggerHandler
+	tokenHandler        *handlers.TokenHandler
+	healthHandler       *handlers.HealthHandler
+	notificationHandler *handlers.NotificationHandler
 }
 
 type App struct {
-	ctx           context.Context
-	config        *config.Config
-	server        Server
-	log           *slog.Logger
-	observability *o11.ObservabilityInst
-	handlers      *Handlers
-	buildInfo     model.BuildInfo
-	basePath      string
+	ctx             context.Context
+	config          *config.Config
+	server          Server
+	log             *slog.Logger
+	observability   *o11.ObservabilityInst
+	handlers        *Handlers
+	buildInfo       model.BuildInfo
+	basePath        string
+	whatsAppService *services.WhatsAppService
 }
 
 func NewApp(cfg *config.Config) *App {
@@ -78,6 +83,12 @@ func (app *App) WithBuildInfo(buildInfo model.BuildInfo) *App {
 // WithBasePath sets the base path for all routes and returns the app instance for chaining
 func (app *App) WithBasePath(basePath string) *App {
 	app.basePath = basePath
+	return app
+}
+
+// WithWhatsAppService sets the WhatsApp service and returns the app instance for chaining
+func (app *App) WithWhatsAppService(whatsAppService *services.WhatsAppService) *App {
+	app.whatsAppService = whatsAppService
 	return app
 }
 

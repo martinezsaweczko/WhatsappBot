@@ -7,9 +7,24 @@ APP_NAME := whatsappbot
 LDFLAGS := -X main.version=$(VERSION) -X main.buildTime=$(BUILD_TIME) -X main.appName=$(APP_NAME)
 
 
-.PHONY: build check clean
+.PHONY: build check clean keys clean-keys
 
-build: clean swagger check
+keys:
+	@if [ ! -f keys/private.pem ] || [ ! -f keys/public.pem ]; then \
+		mkdir -p keys; \
+		echo "Generating RSA private key..."; \
+		openssl genrsa -out keys/private.pem 2048; \
+		echo "Generating RSA public key..."; \
+		openssl rsa -in keys/private.pem -pubout -out keys/public.pem; \
+		echo "Keys generated successfully in keys/ directory"; \
+	else \
+		echo "Keys already exist, skipping generation"; \
+	fi
+
+clean-keys:
+	rm -rf keys
+
+build: clean swagger check keys
 	go build -ldflags "$(LDFLAGS)" -o build/main cmd/main.go
 
 check:

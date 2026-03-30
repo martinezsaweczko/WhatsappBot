@@ -15,7 +15,9 @@ package main
 // @host      localhost:8080
 // @BasePath  /api/v1
 
-// @securityDefinitions.basic  BasicAuth
+// @securityDefinitions.apiKey Bearer
+// @in header
+// @name Authorization
 
 // @externalDocs.description  OpenAPI
 // @externalDocs.url          https://swagger.io/resources/open-api/
@@ -34,6 +36,7 @@ import (
 	"github.com/martinezsaweczko/WhatsappBot/http_server"
 	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
+	"github.com/martinezsaweczko/WhatsappBot/services"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -105,6 +108,20 @@ func main() {
 	//httpServer is an implementation of the Server interface defined in the app package
 	httpServer := httpConf.New()
 
+	// Initialize WhatsApp service and client
+	log.Info("Initializing WhatsApp client...")
+	whatsAppService := services.NewWhatsAppService(log)
+
+	// TODO: Change whatsapp_store.db to a configurable path and ensure it is created with appropriate permissions before running the app
+	whatsAppErr := whatsAppService.Initialize(ctx, "./whatsapp_store.db")
+	if whatsAppErr != nil {
+		log.Error("Failed to initialize WhatsApp service", "error", whatsAppErr)
+		os.Exit(1)
+	}
+
+	whatsAppService.Start(ctx)
+	log.Info("WhatsApp client is ready")
+
 	// Build app with all dependencies injected
 	app := app.NewApp(cfg).
 		WithServer(httpServer).
@@ -115,7 +132,8 @@ func main() {
 			BuildTime: buildTime,
 			AppName:   appName,
 		}).
-		WithBasePath("/api/v1")
+		WithBasePath("/api/v1").
+		WithWhatsAppService(whatsAppService)
 
 	// Run the application
 	errApp := app.Run()
@@ -126,52 +144,6 @@ func main() {
 
 	log.Info("Application terminated")
 
-	// ctx := context.Background()
-	// // Create a device store to store session data in SQLite
-	// dbLog := waLog.Stdout("Database", "DEBUG", true)
-	// container, err := sqlstore.New(ctx, "sqlite3", "file:whatsapp.db?_foreign_keys=on", dbLog)
-	// if err != nil {
-	// 	panic(err)
-	// }
-	// // If you want multiple sessions, remember their JIDs and use .GetDevice(jid) or .GetAllDevices() instead.
-	// deviceStore, err := container.GetFirstDevice(ctx)
-	// if err != nil {
-	// 	panic(err)
-	// }
-	// clientLog := waLog.Stdout("Client", "DEBUG", true)
-	// client := whatsmeow.NewClient(deviceStore, clientLog)
-	// client.AddEventHandler(eventHandler)
-
-	// if client.Store.ID == nil {
-	// 	// No ID stored, new login
-	// 	qrChan, _ := client.GetQRChannel(context.Background())
-	// 	err = client.Connect()
-	// 	if err != nil {
-	// 		panic(err)
-	// 	}
-	// 	for evt := range qrChan {
-	// 		if evt.Event == "code" {
-	// 			// Render the QR code here
-	// 			// e.g. qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-	// 			// or just manually `echo 2@... | qrencode -t ansiutf8` in a terminal
-	// 			fmt.Println("QR code:", evt.Code)
-	//             qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-	// 		} else {
-	// 			fmt.Println("Login event:", evt.Event)
-	// 		}
-	// 	}
-	// } else {
-	// 	// Already logged in, just connect
-	// 	err = client.Connect()
-	// 	if err != nil {
-	// 		panic(err)
-	// 	}
-	// }
-
-	// // Listen to Ctrl+C (you can also do something else that prevents the program from exiting)
-	// c := make(chan os.Signal, 1)
-	// signal.Notify(c, os.Interrupt, syscall.SIGTERM)
-	// <-c
-
-	// client.Disconnect()
+	// Cleanup: disconnect WhatsApp client
+	whatsAppService.Disconnect()
 }

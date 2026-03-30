@@ -10,6 +10,7 @@ type Config struct {
 	HttpServer ServerConfig
 	Log        LogConfig
 	O11        O11Config
+	JWT        JWTConfig
 }
 
 type ConfigError struct {
@@ -56,6 +57,10 @@ func LoadConfig() (*Config, *ConfigError) {
 	var o11TracerEndpoint string
 	var o11PrometheusPath string
 
+	// Define command-line flags for JWT configuration
+	var jwtPublicKeyPath string
+	var jwtPrivateKeyPath string
+
 	// Flags server
 	flag.StringVar(&serverAddress, "http-address", "localhost", "HTTP server address")
 	flag.IntVar(&serverPort, "http-port", 8080, "HTTP server port")
@@ -70,6 +75,10 @@ func LoadConfig() (*Config, *ConfigError) {
 	//O11 flags
 	flag.StringVar(&o11TracerEndpoint, "o11-tracer-endpoint", "", "OpenTelemetry tracer endpoint (gRPC, without http:// or https://)")
 	flag.StringVar(&o11PrometheusPath, "o11-prometheus-path", "", "OpenTelemetry Prometheus metrics path (default is /metrics)")
+
+	// JWT flags
+	flag.StringVar(&jwtPublicKeyPath, "jwt-public-key-path", "keys/public.pem", "Path to JWT public key file")
+	flag.StringVar(&jwtPrivateKeyPath, "jwt-private-key-path", "keys/private.pem", "Path to JWT private key file")
 
 	flag.Parse()
 
@@ -99,6 +108,16 @@ func LoadConfig() (*Config, *ConfigError) {
 	config.O11 = *o11Conf
 
 	if err := o11Conf.Validate(); err != nil {
+		listErrors = append(listErrors, err)
+	}
+
+	// Set JWT configuration
+	config.JWT = JWTConfig{
+		PublicKeyPath:  jwtPublicKeyPath,
+		PrivateKeyPath: jwtPrivateKeyPath,
+	}
+
+	if err := config.JWT.LoadKeys(); err != nil {
 		listErrors = append(listErrors, err)
 	}
 

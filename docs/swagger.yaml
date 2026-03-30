@@ -1,8 +1,49 @@
 basePath: /api/v1
 definitions:
+  model.ErrorResponse:
+    properties:
+      error:
+        type: string
+    type: object
   model.HTTPError:
     properties:
       message:
+        type: string
+    type: object
+  model.HealthInfo:
+    properties:
+      status:
+        type: string
+      timestamp:
+        type: string
+    type: object
+  model.NotificationRequest:
+    properties:
+      message:
+        type: string
+      number:
+        type: string
+    required:
+    - message
+    - number
+    type: object
+  model.NotificationResponse:
+    properties:
+      error:
+        type: string
+      message:
+        type: string
+      status:
+        type: string
+    type: object
+  model.TokenRequest:
+    properties:
+      subject:
+        type: string
+    type: object
+  model.TokenResponse:
+    properties:
+      token:
         type: string
     type: object
   model.VersionInfo:
@@ -31,6 +72,85 @@ info:
   title: Swagger Example API
   version: "1.0"
 paths:
+  /health:
+    get:
+      consumes:
+      - application/json
+      description: Get health status of the application
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.HealthInfo'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.HTTPError'
+      summary: Get health status
+      tags:
+      - health
+  /notification:
+    post:
+      consumes:
+      - application/json
+      description: Send a WhatsApp message to a specified number
+      parameters:
+      - description: Notification request with number and message
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.NotificationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.NotificationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: Send WhatsApp notification
+      tags:
+      - notifications
+  /token:
+    post:
+      consumes:
+      - application/json
+      description: Generate a new JWT token with the given subject
+      parameters:
+      - description: Token request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.TokenRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: Create JWT token
+      tags:
+      - auth
   /version:
     get:
       consumes:
@@ -59,6 +179,8 @@ paths:
       tags:
       - version
 securityDefinitions:
-  BasicAuth:
-    type: basic
+  Bearer:
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"
