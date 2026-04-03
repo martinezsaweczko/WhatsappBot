@@ -1,6 +1,9 @@
 package model
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // NotificationRequest represents a WhatsApp notification request
 type NotificationRequest struct {
@@ -13,6 +16,14 @@ type NotificationResponse struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
 	Error   string `json:"error,omitempty"`
+}
+
+// Notification represents a stored notification in the database
+type Notification struct {
+	ID        [16]byte  `db:"id"`
+	Target    string    `db:"target"`
+	Message   string    `db:"message"`
+	CreatedAt time.Time `db:"created_at"`
 }
 
 func (n *NotificationRequest) Validate() error {

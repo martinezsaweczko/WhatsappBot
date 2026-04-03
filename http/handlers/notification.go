@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -10,28 +11,36 @@ import (
 	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
-	"github.com/martinezsaweczko/WhatsappBot/services"
+	"github.com/martinezsaweczko/WhatsappBot/repository"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
+// Create Whatsapp Interface.
+type WhatsappInterface interface {
+	IsConnected() bool
+	SendMessage(ctx context.Context, number string, message string) error
+}
+
 // NotificationHandlerConfig holds dependencies for the notification handler
 type NotificationHandlerConfig struct {
-	Log             *slog.Logger
-	Observability   *o11.ObservabilityInst
-	Cfg             *config.Config
-	WhatsAppService *services.WhatsAppService
-	BasePath        string
+	Log                    *slog.Logger
+	Observability          *o11.ObservabilityInst
+	Cfg                    *config.Config
+	WhatsAppService        WhatsappInterface
+	NotificationRepository *repository.NotificationRepository
+	BasePath               string
 }
 
 // NotificationHandler handles WhatsApp notification requests
 type NotificationHandler struct {
-	log             *slog.Logger
-	observability   *o11.ObservabilityInst
-	cfg             *config.Config
-	whatsAppService *services.WhatsAppService
-	handlerCalls    metric.Int64Counter
-	basePath        string
+	log                    *slog.Logger
+	observability          *o11.ObservabilityInst
+	cfg                    *config.Config
+	whatsAppService        WhatsappInterface
+	notificationRepository *repository.NotificationRepository
+	handlerCalls           metric.Int64Counter
+	basePath               string
 }
 
 // NewNotificationHandler creates a new notification handler
@@ -43,12 +52,13 @@ func (c *NotificationHandlerConfig) NewNotificationHandler() (*NotificationHandl
 	}
 
 	return &NotificationHandler{
-		log:             c.Log,
-		observability:   c.Observability,
-		cfg:             c.Cfg,
-		whatsAppService: c.WhatsAppService,
-		handlerCalls:    handlerCalls,
-		basePath:        c.BasePath,
+		log:                    c.Log,
+		observability:          c.Observability,
+		cfg:                    c.Cfg,
+		whatsAppService:        c.WhatsAppService,
+		notificationRepository: c.NotificationRepository,
+		handlerCalls:           handlerCalls,
+		basePath:               c.BasePath,
 	}, nil
 }
 
@@ -121,6 +131,21 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// // Validate request fields using the model's Validate method
+	if err := req.Validate(); err != nil {
+
+		n.log.Warn("Validation failed for notification request", "error", err.Error())
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(model.ErrorResponse{Error: err.Error()})
+		n.handlerCalls.Add(r.Context(), 1,
+			metric.WithAttributes(attribute.String("method", r.Method)),
+			metric.WithAttributes(attribute.Int("http_code", http.StatusBadRequest)),
+			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
+		)
+		return
+	}
+
 	// Check if WhatsApp service is initialized and connected
 	if !n.whatsAppService.IsConnected() {
 		n.log.Error("WhatsApp service is not connected")
@@ -142,17 +167,36 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 	// Send the message
 	err := n.whatsAppService.SendMessage(r.Context(), req.Number, req.Message)
 	if err != nil {
-		n.log.Error("Failed to send WhatsApp message", "error", err, "number", req.Number)
+		// Check if error is a NotificationError and get appropriate HTTP status code
+		var httpStatusCode int
+		var errorMessage string
+
+		if notifErr, ok := model.AsType[*model.NotificationError](err); ok {
+			httpStatusCode = notifErr.GetHTTPStatusCode()
+			errorMessage = notifErr.Message
+			n.log.Error("Notification error occurred",
+				"error_type", notifErr.Type,
+				"error_message", notifErr.Message,
+				"cause", notifErr.Cause,
+				"number", req.Number,
+				"http_code", httpStatusCode,
+			)
+		} else {
+			httpStatusCode = http.StatusInternalServerError
+			errorMessage = "An unexpected error occurred"
+			n.log.Error("Failed to send WhatsApp message", "error", err, "number", req.Number)
+		}
+
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
+		w.WriteHeader(httpStatusCode)
 		json.NewEncoder(w).Encode(model.NotificationResponse{
 			Status:  "error",
 			Message: "Failed to send message",
-			Error:   err.Error(),
+			Error:   errorMessage,
 		})
 		n.handlerCalls.Add(r.Context(), 1,
 			metric.WithAttributes(attribute.String("method", r.Method)),
-			metric.WithAttributes(attribute.Int("http_code", http.StatusInternalServerError)),
+			metric.WithAttributes(attribute.Int("http_code", httpStatusCode)),
 			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
 		)
 		return

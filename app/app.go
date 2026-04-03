@@ -15,6 +15,7 @@ import (
 	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
+	"github.com/martinezsaweczko/WhatsappBot/repository"
 	"github.com/martinezsaweczko/WhatsappBot/services"
 )
 
@@ -39,15 +40,16 @@ type Handlers struct {
 }
 
 type App struct {
-	ctx             context.Context
-	config          *config.Config
-	server          Server
-	log             *slog.Logger
-	observability   *o11.ObservabilityInst
-	handlers        *Handlers
-	buildInfo       model.BuildInfo
-	basePath        string
-	whatsAppService *services.WhatsAppService
+	ctx                    context.Context
+	config                 *config.Config
+	server                 Server
+	log                    *slog.Logger
+	observability          *o11.ObservabilityInst
+	handlers               *Handlers
+	buildInfo              model.BuildInfo
+	basePath               string
+	whatsAppService        *services.WhatsAppService
+	notificationRepository *repository.NotificationRepository
 }
 
 func NewApp(cfg *config.Config) *App {
@@ -89,6 +91,12 @@ func (app *App) WithBasePath(basePath string) *App {
 // WithWhatsAppService sets the WhatsApp service and returns the app instance for chaining
 func (app *App) WithWhatsAppService(whatsAppService *services.WhatsAppService) *App {
 	app.whatsAppService = whatsAppService
+	return app
+}
+
+// WithNotificationRepository sets the notification repository and returns the app instance for chaining
+func (app *App) WithNotificationRepository(notificationRepository *repository.NotificationRepository) *App {
+	app.notificationRepository = notificationRepository
 	return app
 }
 

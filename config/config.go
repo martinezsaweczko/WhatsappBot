@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -11,6 +12,8 @@ type Config struct {
 	Log        LogConfig
 	O11        O11Config
 	JWT        JWTConfig
+	Database   DatabaseConfig
+	WhatsApp   WhatsAppConfig
 }
 
 type ConfigError struct {
@@ -61,6 +64,26 @@ func LoadConfig() (*Config, *ConfigError) {
 	var jwtPublicKeyPath string
 	var jwtPrivateKeyPath string
 
+	// Define command-line flags for Database configuration
+	var dbEndpoint string
+	var dbPort int
+	var dbUser string
+	var dbPassword string
+	var dbName string
+	var dbMaxConn int
+	var dbMinConn int
+	var dbRetryAttempts int
+	var dbRetryDelay int // milliseconds
+	var dbRetryMultiplier float64
+	var dbRetryMaxDelay int // milliseconds
+	var dbCBFailureThreshold int
+	var dbCBSuccessThreshold int
+	var dbCBTimeout int // milliseconds
+	var dbCBHalfOpenMax int
+
+	// Define command-line flags for WhatsApp configuration
+	var whatsappTimeout int // seconds
+
 	// Flags server
 	flag.StringVar(&serverAddress, "http-address", "localhost", "HTTP server address")
 	flag.IntVar(&serverPort, "http-port", 8080, "HTTP server port")
@@ -79,6 +102,27 @@ func LoadConfig() (*Config, *ConfigError) {
 	// JWT flags
 	flag.StringVar(&jwtPublicKeyPath, "jwt-public-key-path", "keys/public.pem", "Path to JWT public key file")
 	flag.StringVar(&jwtPrivateKeyPath, "jwt-private-key-path", "keys/private.pem", "Path to JWT private key file")
+
+	// Database flags
+	flag.StringVar(&dbEndpoint, "db-endpoint", "localhost", "Database endpoint")
+	flag.IntVar(&dbPort, "db-port", 3306, "Database port")
+	flag.StringVar(&dbUser, "db-user", "root", "Database user")
+	flag.StringVar(&dbPassword, "db-password", "", "Database password")
+	flag.StringVar(&dbName, "db-name", "whatsappbot", "Database name")
+	flag.IntVar(&dbMaxConn, "db-max-conn", 25, "Database maximum connections")
+	flag.IntVar(&dbMinConn, "db-min-conn", 5, "Database minimum connections")
+	flag.IntVar(&dbRetryAttempts, "db-retry-attempts", 3, "Number of database retry attempts on failure")
+	flag.IntVar(&dbRetryDelay, "db-retry-delay", 100, "Initial delay between retries in milliseconds")
+	flag.Float64Var(&dbRetryMultiplier, "db-retry-multiplier", 2.0, "Exponential backoff multiplier for retries (default 2.0)")
+	flag.IntVar(&dbRetryMaxDelay, "db-retry-max-delay", 5000, "Maximum delay between retries in milliseconds")
+	// Circuit breaker flags
+	flag.IntVar(&dbCBFailureThreshold, "db-cb-failure-threshold", 5, "Circuit breaker: number of failures to open")
+	flag.IntVar(&dbCBSuccessThreshold, "db-cb-success-threshold", 2, "Circuit breaker: number of successes to close")
+	flag.IntVar(&dbCBTimeout, "db-cb-timeout", 30000, "Circuit breaker: timeout before half-open in milliseconds")
+	flag.IntVar(&dbCBHalfOpenMax, "db-cb-half-open-max", 1, "Circuit breaker: max requests in half-open state")
+
+	// WhatsApp flags
+	flag.IntVar(&whatsappTimeout, "whatsapp-timeout", 20, "WhatsApp service timeout in seconds")
 
 	flag.Parse()
 
@@ -118,6 +162,38 @@ func LoadConfig() (*Config, *ConfigError) {
 	}
 
 	if err := config.JWT.LoadKeys(); err != nil {
+		listErrors = append(listErrors, err)
+	}
+
+	// Set Database configuration
+	config.Database = DatabaseConfig{
+		Endpoint:                       dbEndpoint,
+		Port:                           dbPort,
+		User:                           dbUser,
+		Password:                       dbPassword,
+		Database:                       dbName,
+		MaxConn:                        dbMaxConn,
+		MinConn:                        dbMinConn,
+		RetryAttempts:                  dbRetryAttempts,
+		RetryDelay:                     time.Duration(dbRetryDelay) * time.Millisecond,
+		RetryMultiplier:                dbRetryMultiplier,
+		RetryMaxDelay:                  time.Duration(dbRetryMaxDelay) * time.Millisecond,
+		CircuitBreakerFailureThreshold: dbCBFailureThreshold,
+		CircuitBreakerSuccessThreshold: dbCBSuccessThreshold,
+		CircuitBreakerTimeout:          time.Duration(dbCBTimeout) * time.Millisecond,
+		CircuitBreakerHalfOpenMax:      dbCBHalfOpenMax,
+	}
+
+	if err := config.Database.validate(); err != nil {
+		listErrors = append(listErrors, err)
+	}
+
+	// Set WhatsApp configuration
+	config.WhatsApp = WhatsAppConfig{
+		Timeout: time.Duration(whatsappTimeout) * time.Second,
+	}
+
+	if err := config.WhatsApp.validate(); err != nil {
 		listErrors = append(listErrors, err)
 	}
 

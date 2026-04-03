@@ -3,6 +3,7 @@ module github.com/martinezsaweczko/WhatsappBot
 go 1.26.1
 
 require (
+	github.com/go-sql-driver/mysql v1.9.3
 	github.com/gofrs/uuid v4.4.0+incompatible
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/mattn/go-sqlite3 v1.14.34

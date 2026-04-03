@@ -24,18 +24,21 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"os"
 
 	"github.com/gofrs/uuid"
 
+	_ "github.com/go-sql-driver/mysql"
 	"github.com/martinezsaweczko/WhatsappBot/app"
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/docs"
 	"github.com/martinezsaweczko/WhatsappBot/http_server"
 	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
+	"github.com/martinezsaweczko/WhatsappBot/repository"
 	"github.com/martinezsaweczko/WhatsappBot/services"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -46,6 +49,35 @@ var (
 	buildTime string
 	appName   string
 )
+
+// initializeDatabase creates and configures the database connection pool
+func initializeDatabase(ctx context.Context, dbCfg *config.DatabaseConfig, log *slog.Logger) (*sql.DB, error) {
+	connString := dbCfg.GetConnectionString()
+	db, err := sql.Open("mysql", connString)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open database connection: %w", err)
+	}
+
+	// Test the connection
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+
+	// Configure connection pool
+	db.SetMaxOpenConns(dbCfg.MaxConn)
+	db.SetMaxIdleConns(dbCfg.MinConn)
+	db.SetConnMaxLifetime(0) // connections never expire
+
+	log.Info("Database connection pool initialized",
+		"endpoint", dbCfg.Endpoint,
+		"port", dbCfg.Port,
+		"database", dbCfg.Database,
+		"max_connections", dbCfg.MaxConn,
+		"min_connections", dbCfg.MinConn,
+	)
+
+	return db, nil
+}
 
 func main() {
 
@@ -86,6 +118,26 @@ func main() {
 	// Print build info and configuration details to the log
 	log.Info("Build Info information", "version", version, "build_time", buildTime, "app_name", appName)
 	log.Info("Configuration loaded", "http_address", httpConf.Addr, "http_port", httpConf.Port, "http_timeout", httpConf.Timeout, "http_read_timeout", httpConf.ReadTimeout, "http_write_timeout", httpConf.WriteTimeout, "log_level", cfg.Log.Level, "log_file_path", cfg.Log.FilePath)
+	log.Info("Database configuration",
+		"endpoint", cfg.Database.Endpoint,
+		"port", cfg.Database.Port,
+		"database", cfg.Database.Database,
+		"max_conn", cfg.Database.MaxConn,
+		"min_conn", cfg.Database.MinConn,
+		"retry_attempts", cfg.Database.RetryAttempts,
+		"retry_delay_ms", cfg.Database.RetryDelay.Milliseconds(),
+		"retry_multiplier", cfg.Database.RetryMultiplier,
+		"retry_max_delay_ms", cfg.Database.RetryMaxDelay.Milliseconds(),
+	)
+	log.Info("Circuit breaker configuration",
+		"failure_threshold", cfg.Database.CircuitBreakerFailureThreshold,
+		"success_threshold", cfg.Database.CircuitBreakerSuccessThreshold,
+		"timeout_ms", cfg.Database.CircuitBreakerTimeout.Milliseconds(),
+		"half_open_max_requests", cfg.Database.CircuitBreakerHalfOpenMax,
+	)
+	log.Info("WhatsApp service configuration",
+		"timeout_seconds", cfg.WhatsApp.Timeout.Seconds(),
+	)
 
 	// Set up OpenTelemetry providers.
 	otelShutdown, observabilityInst, otelErr := o11.SetupOTelSDK(ctx, &cfg.O11)
@@ -108,9 +160,29 @@ func main() {
 	//httpServer is an implementation of the Server interface defined in the app package
 	httpServer := httpConf.New()
 
+	// Initialize database connection pool
+	log.Info("Initializing database connection pool...")
+	db, dbErr := initializeDatabase(ctx, &cfg.Database, log)
+	if dbErr != nil {
+		log.Error("Failed to initialize database", "error", dbErr)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	// Initialize notification repository
+	notificationRepo := repository.NewNotificationRepositoryWithRetry(db, &cfg.Database, log)
+	log.Info("Notification repository initialized with resilience patterns",
+		"retry_enabled", true,
+		"circuit_breaker_enabled", true,
+		"retry_attempts", cfg.Database.RetryAttempts,
+		"retry_delay_ms", cfg.Database.RetryDelay.Milliseconds(),
+		"circuit_breaker_state", "closed",
+	)
+
 	// Initialize WhatsApp service and client
-	log.Info("Initializing WhatsApp client...")
-	whatsAppService := services.NewWhatsAppService(log)
+	log.Info("Initializing WhatsApp client...", "timeout", cfg.WhatsApp.Timeout)
+	whatsAppService := services.NewWhatsAppService(log, cfg.WhatsApp).
+		WithNotificationRepository(notificationRepo)
 
 	// TODO: Change whatsapp_store.db to a configurable path and ensure it is created with appropriate permissions before running the app
 	whatsAppErr := whatsAppService.Initialize(ctx, "./whatsapp_store.db")
@@ -133,7 +205,8 @@ func main() {
 			AppName:   appName,
 		}).
 		WithBasePath("/api/v1").
-		WithWhatsAppService(whatsAppService)
+		WithWhatsAppService(whatsAppService).
+		WithNotificationRepository(notificationRepo)
 
 	// Run the application
 	errApp := app.Run()

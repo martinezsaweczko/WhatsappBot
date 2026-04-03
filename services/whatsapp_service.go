@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/mdp/qrterminal/v3"
 	"go.mau.fi/whatsmeow"
@@ -13,19 +14,34 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/martinezsaweczko/WhatsappBot/config"
+	"github.com/martinezsaweczko/WhatsappBot/model"
+	"github.com/martinezsaweczko/WhatsappBot/repository"
 )
 
 // WhatsAppService handles WhatsApp message sending
 type WhatsAppService struct {
-	client *whatsmeow.Client
-	log    *slog.Logger
+	client                 *whatsmeow.Client
+	log                    *slog.Logger
+	timeout                time.Duration
+	notificationRepository *repository.NotificationRepository
 }
 
-// NewWhatsAppService creates a new WhatsApp service
-func NewWhatsAppService(log *slog.Logger) *WhatsAppService {
+// NewWhatsAppService creates a new WhatsApp service with configuration
+func NewWhatsAppService(log *slog.Logger, whatsappConfig config.WhatsAppConfig) *WhatsAppService {
+	log.Info("Creating WhatsApp service with configuration", "timeout_seconds", whatsappConfig.Timeout.Seconds())
 	return &WhatsAppService{
-		log: log,
+		log:                    log,
+		timeout:                whatsappConfig.Timeout,
+		notificationRepository: nil,
 	}
+}
+
+// WithNotificationRepository sets the notification repository for persisting sent messages
+func (w *WhatsAppService) WithNotificationRepository(repo *repository.NotificationRepository) *WhatsAppService {
+	w.notificationRepository = repo
+	return w
 }
 
 // Initialize sets up the WhatsApp client with a store
@@ -105,16 +121,22 @@ func (w *WhatsAppService) Start(ctx context.Context) {
 	}
 }
 
-// SendMessage sends a message to a WhatsApp number
+// SendMessage sends a message to a WhatsApp number with timeout
 func (w *WhatsAppService) SendMessage(ctx context.Context, phoneNumber, message string) error {
 	if w.client == nil {
-		return fmt.Errorf("WhatsApp client not initialized")
+		return model.NewServiceUnavailableError("WhatsApp client not initialized")
 	}
 
 	if !w.client.IsConnected() {
 		w.log.Error("WhatsApp client is not connected")
-		return fmt.Errorf("WhatsApp client is not connected")
+		return model.NewDisconnectedError("WhatsApp client is not connected")
 	}
+
+	w.log.Info("Sending WhatsApp message", "phone_number", phoneNumber, "message_length", len(message))
+	w.log.Info("Timeout for WhatsApp message send", "timeout_seconds", w.timeout.Seconds())
+	// Create a context with timeout for the WhatsApp operation
+	ctxWithTimeout, cancel := context.WithTimeout(ctx, w.timeout)
+	defer cancel()
 
 	// Convert phone number to JID format (e.g., "1234567890@s.whatsapp.net")
 	jid := types.NewJID(phoneNumber, types.DefaultUserServer)
@@ -124,14 +146,41 @@ func (w *WhatsAppService) SendMessage(ctx context.Context, phoneNumber, message 
 		Conversation: proto.String(message),
 	}
 
-	// Send the message
-	response, err := w.client.SendMessage(ctx, jid, msg)
+	// Send the message with timeout
+	response, err := w.client.SendMessage(ctxWithTimeout, jid, msg)
 	if err != nil {
+		if ctxWithTimeout.Err() == context.DeadlineExceeded {
+			w.log.Error("WhatsApp message send timeout", "error", err, "jid", jid, "timeout", w.timeout)
+			return model.NewTimeoutError(
+				fmt.Sprintf("WhatsApp service timeout: operation took longer than %v", w.timeout),
+				err,
+			)
+		}
 		w.log.Error("Failed to send message", "error", err, "jid", jid)
-		return fmt.Errorf("failed to send message: %w", err)
+		return model.NewServiceUnavailableError(fmt.Sprintf("failed to send message: %v", err))
 	}
 
 	w.log.Info("Message sent successfully", "jid", jid, "message_id", response)
+
+	// Persist notification to repository if available
+	if w.notificationRepository != nil {
+		_, persistErr := w.notificationRepository.Create(ctx, phoneNumber, message)
+		if persistErr != nil {
+			// Log the error but don't fail the send operation
+			// The message was already sent, we just couldn't persist it
+			w.log.Warn("Failed to persist notification to repository",
+				"error", persistErr,
+				"phone_number", phoneNumber,
+				"message_id", response,
+			)
+		} else {
+			w.log.Debug("Notification persisted to repository",
+				"phone_number", phoneNumber,
+				"message_id", response,
+			)
+		}
+	}
+
 	return nil
 }
 

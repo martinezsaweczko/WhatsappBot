@@ -96,11 +96,12 @@ func (app *App) initHandlers() error {
 	}
 
 	notificationHandlerConf := handlers.NotificationHandlerConfig{
-		Log:             app.log,
-		Observability:   app.observability,
-		Cfg:             app.config,
-		WhatsAppService: app.whatsAppService,
-		BasePath:        app.basePath,
+		Log:                    app.log,
+		Observability:          app.observability,
+		Cfg:                    app.config,
+		WhatsAppService:        app.whatsAppService,
+		NotificationRepository: app.notificationRepository,
+		BasePath:               app.basePath,
 	}
 	app.handlers.notificationHandler, err = notificationHandlerConf.NewNotificationHandler()
 	if err != nil {
