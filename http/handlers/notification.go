@@ -11,8 +11,8 @@ import (
 	"github.com/martinezsaweczko/WhatsappBot/http/middleware"
 	"github.com/martinezsaweczko/WhatsappBot/model"
 	"github.com/martinezsaweczko/WhatsappBot/o11"
-	"github.com/martinezsaweczko/WhatsappBot/repository"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 )
 
@@ -24,41 +24,38 @@ type WhatsappInterface interface {
 
 // NotificationHandlerConfig holds dependencies for the notification handler
 type NotificationHandlerConfig struct {
-	Log                    *slog.Logger
-	Observability          *o11.ObservabilityInst
-	Cfg                    *config.Config
-	WhatsAppService        WhatsappInterface
-	NotificationRepository *repository.NotificationRepository
-	BasePath               string
+	Log             *slog.Logger
+	Observability   *o11.ObservabilityInst
+	Cfg             *config.Config
+	WhatsAppService WhatsappInterface
+	BasePath        string
 }
 
 // NotificationHandler handles WhatsApp notification requests
 type NotificationHandler struct {
-	log                    *slog.Logger
-	observability          *o11.ObservabilityInst
-	cfg                    *config.Config
-	whatsAppService        WhatsappInterface
-	notificationRepository *repository.NotificationRepository
-	handlerCalls           metric.Int64Counter
-	basePath               string
+	log             *slog.Logger
+	observability   *o11.ObservabilityInst
+	cfg             *config.Config
+	whatsAppService WhatsappInterface
+	handlerCalls    metric.Int64Counter
+	basePath        string
 }
 
 // NewNotificationHandler creates a new notification handler
 func (c *NotificationHandlerConfig) NewNotificationHandler() (*NotificationHandler, error) {
-	handlerCalls, err := c.Observability.MeterProvider.Meter("notification_handler").Int64Counter("notification_handler_calls", metric.WithDescription("Number of calls to the notification handler"))
+	handlerCalls, err := c.Observability.MeterProvider.Meter(o11.NotificationHandlerMeter).Int64Counter("notification_handler_calls", metric.WithDescription("Number of calls to the notification handler"))
 	if err != nil {
 		c.Log.Error("Failed to create notification handler counter", "error", err)
 		return nil, err
 	}
 
 	return &NotificationHandler{
-		log:                    c.Log,
-		observability:          c.Observability,
-		cfg:                    c.Cfg,
-		whatsAppService:        c.WhatsAppService,
-		notificationRepository: c.NotificationRepository,
-		handlerCalls:           handlerCalls,
-		basePath:               c.BasePath,
+		log:             c.Log,
+		observability:   c.Observability,
+		cfg:             c.Cfg,
+		whatsAppService: c.WhatsAppService,
+		handlerCalls:    handlerCalls,
+		basePath:        c.BasePath,
 	}, nil
 }
 
@@ -85,21 +82,8 @@ func (n *NotificationHandler) RegisterRoutes(router Router, middlewares ...middl
 //	@Failure      500  {object}  model.ErrorResponse
 //	@Router       /notification [post]
 func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Request) {
-	// Only allow POST requests
-	if r.Method != http.MethodPost {
-		n.log.Warn("Invalid HTTP method for notification endpoint", "method", r.Method)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		json.NewEncoder(w).Encode(model.ErrorResponse{Error: "method not allowed"})
-		n.handlerCalls.Add(r.Context(), 1,
-			metric.WithAttributes(attribute.String("method", r.Method)),
-			metric.WithAttributes(attribute.Int("http_code", http.StatusMethodNotAllowed)),
-			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
-		)
-		return
-	}
 
-	_, span := n.observability.Trace.Tracer("notification_handler").Start(r.Context(), "sendNotificationHandler")
+	ctx, span := n.observability.Trace.Tracer("notification_handler").Start(r.Context(), "sendNotificationHandler")
 	defer span.End()
 
 	// Parse the request body
@@ -109,11 +93,13 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(model.ErrorResponse{Error: "invalid request body"})
-		n.handlerCalls.Add(r.Context(), 1,
+		n.handlerCalls.Add(ctx, 1,
 			metric.WithAttributes(attribute.String("method", r.Method)),
 			metric.WithAttributes(attribute.Int("http_code", http.StatusBadRequest)),
 			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
 		)
+		span.SetStatus(codes.Error, "Failed to decode request body")
+		span.RecordError(err)
 		return
 	}
 
@@ -123,26 +109,30 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(model.ErrorResponse{Error: "number and message are required"})
-		n.handlerCalls.Add(r.Context(), 1,
+		n.handlerCalls.Add(ctx, 1,
 			metric.WithAttributes(attribute.String("method", r.Method)),
 			metric.WithAttributes(attribute.Int("http_code", http.StatusBadRequest)),
 			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
 		)
+		span.SetStatus(codes.Error, "Missing required fields in notification request")
+		span.RecordError(fmt.Errorf("number and message are required"))
 		return
 	}
 
-	// // Validate request fields using the model's Validate method
+	// Validate request fields using the model's Validate method
 	if err := req.Validate(); err != nil {
 
 		n.log.Warn("Validation failed for notification request", "error", err.Error())
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(model.ErrorResponse{Error: err.Error()})
-		n.handlerCalls.Add(r.Context(), 1,
+		n.handlerCalls.Add(ctx, 1,
 			metric.WithAttributes(attribute.String("method", r.Method)),
 			metric.WithAttributes(attribute.Int("http_code", http.StatusBadRequest)),
 			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
 		)
+		span.SetStatus(codes.Error, "Validation failed for notification request")
+		span.RecordError(err)
 		return
 	}
 
@@ -156,16 +146,19 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 			Message: "WhatsApp service not available",
 			Error:   "WhatsApp client is not connected",
 		})
-		n.handlerCalls.Add(r.Context(), 1,
+		n.handlerCalls.Add(ctx, 1,
 			metric.WithAttributes(attribute.String("method", r.Method)),
 			metric.WithAttributes(attribute.Int("http_code", http.StatusServiceUnavailable)),
 			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
 		)
+		span.SetStatus(codes.Error, "WhatsApp service is not connected")
+		span.RecordError(fmt.Errorf("WhatsApp client is not connected"))
+
 		return
 	}
 
 	// Send the message
-	err := n.whatsAppService.SendMessage(r.Context(), req.Number, req.Message)
+	err := n.whatsAppService.SendMessage(ctx, req.Number, req.Message)
 	if err != nil {
 		// Check if error is a NotificationError and get appropriate HTTP status code
 		var httpStatusCode int
@@ -181,10 +174,14 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 				"number", req.Number,
 				"http_code", httpStatusCode,
 			)
+			span.SetStatus(codes.Error, "Notification error occurred")
+			span.RecordError(notifErr)
 		} else {
 			httpStatusCode = http.StatusInternalServerError
 			errorMessage = "An unexpected error occurred"
 			n.log.Error("Failed to send WhatsApp message", "error", err, "number", req.Number)
+			span.SetStatus(codes.Error, "Failed to send WhatsApp message")
+			span.RecordError(err)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -194,7 +191,7 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 			Message: "Failed to send message",
 			Error:   errorMessage,
 		})
-		n.handlerCalls.Add(r.Context(), 1,
+		n.handlerCalls.Add(ctx, 1,
 			metric.WithAttributes(attribute.String("method", r.Method)),
 			metric.WithAttributes(attribute.Int("http_code", httpStatusCode)),
 			metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),
@@ -210,7 +207,9 @@ func (n *NotificationHandler) sendNotification(w http.ResponseWriter, r *http.Re
 		Message: "Notification sent successfully",
 	})
 
-	n.handlerCalls.Add(r.Context(), 1,
+	span.SetStatus(codes.Ok, "")
+
+	n.handlerCalls.Add(ctx, 1,
 		metric.WithAttributes(attribute.String("method", r.Method)),
 		metric.WithAttributes(attribute.Int("http_code", http.StatusOK)),
 		metric.WithAttributes(attribute.String("path", fmt.Sprintf("%s/notification", n.basePath))),

@@ -34,7 +34,7 @@ type HealthHandler struct {
 
 // NewHealthHandler creates a new health handler
 func (h *HealthHandlerConfig) NewHealthHandler() (*HealthHandler, error) {
-	handlerCalls, err := h.Observability.MeterProvider.Meter("health_handler").Int64Counter("health_handler_calls", metric.WithDescription("Number of calls to the health handler"))
+	handlerCalls, err := h.Observability.MeterProvider.Meter(o11.HealthHandlerMeter).Int64Counter("health_handler_calls", metric.WithDescription("Number of calls to the health handler"))
 	if err != nil {
 		h.Log.Error("Failed to create health handler counter", "error", err)
 		return nil, err

@@ -13,29 +13,68 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/model"
+	"github.com/martinezsaweczko/WhatsappBot/o11"
 	"github.com/martinezsaweczko/WhatsappBot/repository"
 )
 
 // WhatsAppService handles WhatsApp message sending
 type WhatsAppService struct {
-	client                 *whatsmeow.Client
-	log                    *slog.Logger
-	timeout                time.Duration
-	notificationRepository *repository.NotificationRepository
+	client                   *whatsmeow.Client
+	log                      *slog.Logger
+	timeout                  time.Duration
+	notificationRepository   *repository.NotificationRepository
+	observability            *o11.ObservabilityInst
+	notificationsSentCounter metric.Int64Counter
+	messageDurationHistogram metric.Float64Histogram
+}
+
+// WhatsAppServiceConfig holds dependencies for the WhatsApp service
+type WhatsAppServiceConfig struct {
+	Log            *slog.Logger
+	Observability  *o11.ObservabilityInst
+	WhatsAppConfig *config.WhatsAppConfig
 }
 
 // NewWhatsAppService creates a new WhatsApp service with configuration
-func NewWhatsAppService(log *slog.Logger, whatsappConfig config.WhatsAppConfig) *WhatsAppService {
-	log.Info("Creating WhatsApp service with configuration", "timeout_seconds", whatsappConfig.Timeout.Seconds())
-	return &WhatsAppService{
-		log:                    log,
-		timeout:                whatsappConfig.Timeout,
-		notificationRepository: nil,
+func (c *WhatsAppServiceConfig) NewWhatsAppService() (*WhatsAppService, error) {
+	c.Log.Info("Creating WhatsApp service with configuration", "timeout_seconds", c.WhatsAppConfig.Timeout.Seconds())
+
+	// Create metrics
+	meter := c.Observability.MeterProvider.Meter(o11.WhatsAppServiceMeter)
+
+	notificationsSentCounter, err := meter.Int64Counter(
+		"notifications_sent",
+		metric.WithDescription("Total number of notifications sent (with status label: OK or KO)"),
+	)
+	if err != nil {
+		c.Log.Error("Failed to create notifications sent counter", "error", err)
+		return nil, err
 	}
+
+	messageDurationHistogram, err := meter.Float64Histogram(
+		"notification_duration_seconds",
+		metric.WithDescription("Time taken to send notifications in seconds"),
+	)
+	if err != nil {
+		c.Log.Error("Failed to create notification duration histogram", "error", err)
+		return nil, err
+	}
+
+	return &WhatsAppService{
+		log:                      c.Log,
+		timeout:                  c.WhatsAppConfig.Timeout,
+		notificationRepository:   nil,
+		observability:            c.Observability,
+		notificationsSentCounter: notificationsSentCounter,
+		messageDurationHistogram: messageDurationHistogram,
+	}, nil
 }
 
 // WithNotificationRepository sets the notification repository for persisting sent messages
@@ -75,6 +114,10 @@ func (w *WhatsAppService) Initialize(ctx context.Context, storePath string) erro
 	// }
 
 	// w.log.Info("WhatsApp client connected successfully")
+
+	_, span := w.observability.Trace.Tracer("whatsapp_service").Start(ctx, "Initialize")
+	defer span.End()
+
 	return nil
 }
 
@@ -123,12 +166,29 @@ func (w *WhatsAppService) Start(ctx context.Context) {
 
 // SendMessage sends a message to a WhatsApp number with timeout
 func (w *WhatsAppService) SendMessage(ctx context.Context, phoneNumber, message string) error {
+	ctx, span := w.observability.Trace.Tracer("whatsapp_service").Start(ctx, "SendMessage")
+	defer span.End()
+
+	start := time.Now()
+
 	if w.client == nil {
+		w.notificationsSentCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("status", "KO"),
+			attribute.String("error_type", "client_not_initialized"),
+		))
+		span.SetStatus(codes.Error, "WhatsApp client not initialized")
+		span.RecordError(fmt.Errorf("WhatsApp client not initialized"))
 		return model.NewServiceUnavailableError("WhatsApp client not initialized")
 	}
 
 	if !w.client.IsConnected() {
 		w.log.Error("WhatsApp client is not connected")
+		w.notificationsSentCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("status", "KO"),
+			attribute.String("error_type", "client_disconnected"),
+		))
+		span.SetStatus(codes.Error, "WhatsApp client is not connected")
+		span.RecordError(fmt.Errorf("WhatsApp client is not connected"))
 		return model.NewDisconnectedError("WhatsApp client is not connected")
 	}
 
@@ -149,16 +209,42 @@ func (w *WhatsAppService) SendMessage(ctx context.Context, phoneNumber, message 
 	// Send the message with timeout
 	response, err := w.client.SendMessage(ctxWithTimeout, jid, msg)
 	if err != nil {
+		duration := time.Since(start).Seconds()
+		w.messageDurationHistogram.Record(ctx, duration, metric.WithAttributes(
+			attribute.String("status", "error"),
+		))
+
 		if ctxWithTimeout.Err() == context.DeadlineExceeded {
 			w.log.Error("WhatsApp message send timeout", "error", err, "jid", jid, "timeout", w.timeout)
+			w.notificationsSentCounter.Add(ctx, 1, metric.WithAttributes(
+				attribute.String("status", "KO"),
+				attribute.String("error_type", "timeout"),
+			))
+			span.SetStatus(codes.Error, "WhatsApp message send timeout")
+			span.RecordError(err)
 			return model.NewTimeoutError(
 				fmt.Sprintf("WhatsApp service timeout: operation took longer than %v", w.timeout),
 				err,
 			)
 		}
 		w.log.Error("Failed to send message", "error", err, "jid", jid)
+		w.notificationsSentCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("status", "KO"),
+			attribute.String("error_type", "send_failed"),
+		))
+		span.SetStatus(codes.Error, "Failed to send WhatsApp message")
+		span.RecordError(err)
 		return model.NewServiceUnavailableError(fmt.Sprintf("failed to send message: %v", err))
 	}
+
+	duration := time.Since(start).Seconds()
+	w.messageDurationHistogram.Record(ctx, duration, metric.WithAttributes(
+		attribute.String("status", "success"),
+	))
+	w.notificationsSentCounter.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("status", "OK"),
+		attribute.String("phone_number", phoneNumber),
+	))
 
 	w.log.Info("Message sent successfully", "jid", jid, "message_id", response)
 
@@ -173,14 +259,20 @@ func (w *WhatsAppService) SendMessage(ctx context.Context, phoneNumber, message 
 				"phone_number", phoneNumber,
 				"message_id", response,
 			)
+			span.SetStatus(codes.Error, "Failed to persist notification to repository")
+			span.RecordError(persistErr)
+
 		} else {
 			w.log.Debug("Notification persisted to repository",
 				"phone_number", phoneNumber,
 				"message_id", response,
 			)
+			span.SetStatus(codes.Ok, "Notification persisted to repository")
+			span.RecordError(persistErr)
 		}
 	}
 
+	span.SetStatus(codes.Ok, "")
 	return nil
 }
 

@@ -37,7 +37,7 @@ type VersionHandler struct {
 func (v *VersionHandlerConfig) NewVersionHandler() (*VersionHandler, error) {
 	// This is a wrapper to simplify imports in the app package
 
-	handlerCalls, err := v.Observability.MeterProvider.Meter("version_handler").Int64Counter("version_handler_calls", metric.WithDescription("Number of calls to the version handler"))
+	handlerCalls, err := v.Observability.MeterProvider.Meter(o11.VersionHandlerMeter).Int64Counter("version_handler_calls", metric.WithDescription("Number of calls to the version handler"))
 	if err != nil {
 		v.Log.Error("Failed to create version handler counter", "error", err)
 		return nil, err

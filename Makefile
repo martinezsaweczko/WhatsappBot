@@ -67,7 +67,9 @@ run-with-db: build migrate-up
 		--db-user $(DB_USER) \
 		--db-password $(DB_PASSWORD) \
 		--db-name $(DB_NAME) \
-		--whatsapp-timeout $(WHATSAPP_TIMEOUT)
+		--whatsapp-timeout $(WHATSAPP_TIMEOUT) \
+		--o11-prometheus-path /metrics \
+		--o11-tracer-endpoint localhost:4317
 
 vulncheck:
 	govulncheck ./...
@@ -102,13 +104,15 @@ podman-play:
 
 podman-play-down:
 	@echo "Stopping WhatsApp Bot containers..."
-	$(CONTAINER_RUNTIME) play kube --down provisioning/manifest.yaml
+	$(CONTAINER_RUNTIME) play kube --down provisioning/manifest.yaml 2>/dev/null || true
 
 podman-clean:
 	@echo "Cleaning up podman resources (pods, volumes, networks)..."
 	$(CONTAINER_RUNTIME) play kube --down provisioning/manifest.yaml 2>/dev/null || true
 	$(CONTAINER_RUNTIME) pod rm -a -f 2>/dev/null || true
-	$(CONTAINER_RUNTIME) volume rm mysql-pvc 2>/dev/null || true
+	$(CONTAINER_RUNTIME) volume rm mysql-pvc -f 2>/dev/null || true
+	$(CONTAINER_RUNTIME) volume rm tempo-pvc -f 2>/dev/null || true
+	$(CONTAINER_RUNTIME) container rm -a -f 2>/dev/null || true
 	@echo "Cleanup complete"
 
 podman-logs:

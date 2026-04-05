@@ -5,20 +5,103 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/gofrs/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/martinezsaweczko/WhatsappBot/config"
 	"github.com/martinezsaweczko/WhatsappBot/model"
+	"github.com/martinezsaweczko/WhatsappBot/o11"
 )
 
 // NotificationRepository handles database operations for notifications
 type NotificationRepository struct {
-	db             *sql.DB
-	retryConfig    *RetryConfig
-	circuitBreaker *CircuitBreaker
+	db                *sql.DB
+	retryConfig       *RetryConfig
+	circuitBreaker    *CircuitBreaker
+	log               *slog.Logger
+	observability     *o11.ObservabilityInst
+	queriesCounter    metric.Int64Counter
+	errorsCounter     metric.Int64Counter
+	durationHistogram metric.Float64Histogram
 }
 
-// NewNotificationRepository creates a new notification repository
+// NotificationRepositoryConfig holds dependencies for the notification repository
+type NotificationRepositoryConfig struct {
+	DB            *sql.DB
+	Log           *slog.Logger
+	Observability *o11.ObservabilityInst
+	DBConfig      *config.DatabaseConfig
+}
+
+// NewNotificationRepository creates a new notification repository with observability
+func (c *NotificationRepositoryConfig) NewNotificationRepository() (*NotificationRepository, error) {
+	if c.DBConfig == nil {
+		// Fallback to basic repository without retry and circuit breaker
+		return &NotificationRepository{
+			db:             c.DB,
+			retryConfig:    nil,
+			circuitBreaker: nil,
+			log:            c.Log,
+			observability:  c.Observability,
+		}, nil
+	}
+
+	// Create metrics
+	meter := c.Observability.MeterProvider.Meter(o11.NotificationRepositoryMeter)
+
+	queriesCounter, err := meter.Int64Counter(
+		"notification_queries",
+		metric.WithDescription("Total number of notification queries executed"),
+	)
+	if err != nil {
+		c.Log.Error("Failed to create queries counter", "error", err)
+		return nil, err
+	}
+
+	errorsCounter, err := meter.Int64Counter(
+		"notification_query_errors",
+		metric.WithDescription("Total number of notification query errors"),
+	)
+	if err != nil {
+		c.Log.Error("Failed to create errors counter", "error", err)
+		return nil, err
+	}
+
+	durationHistogram, err := meter.Float64Histogram(
+		"notification_query_duration_seconds",
+		metric.WithDescription("Time taken to execute notification queries in seconds"),
+	)
+	if err != nil {
+		c.Log.Error("Failed to create duration histogram", "error", err)
+		return nil, err
+	}
+
+	retryConfig := NewRetryConfigFromDBConfig(c.DBConfig, c.Log)
+	circuitBreaker := NewCircuitBreaker(
+		c.DBConfig.CircuitBreakerFailureThreshold,
+		c.DBConfig.CircuitBreakerSuccessThreshold,
+		c.DBConfig.CircuitBreakerTimeout,
+		c.DBConfig.CircuitBreakerHalfOpenMax,
+		c.Log,
+	)
+
+	return &NotificationRepository{
+		db:                c.DB,
+		retryConfig:       retryConfig,
+		circuitBreaker:    circuitBreaker,
+		log:               c.Log,
+		observability:     c.Observability,
+		queriesCounter:    queriesCounter,
+		errorsCounter:     errorsCounter,
+		durationHistogram: durationHistogram,
+	}, nil
+}
+
+// NewNotificationRepository creates a new notification repository (deprecated, use config pattern)
 func NewNotificationRepository(db *sql.DB) *NotificationRepository {
 	return &NotificationRepository{
 		db:          db,
@@ -26,32 +109,33 @@ func NewNotificationRepository(db *sql.DB) *NotificationRepository {
 	}
 }
 
-// NewNotificationRepositoryWithRetry creates a notification repository with retry configuration
-func NewNotificationRepositoryWithRetry(db *sql.DB, dbCfg *config.DatabaseConfig, logger *slog.Logger) *NotificationRepository {
-	retryConfig := NewRetryConfigFromDBConfig(dbCfg, logger)
-	circuitBreaker := NewCircuitBreaker(
-		dbCfg.CircuitBreakerFailureThreshold,
-		dbCfg.CircuitBreakerSuccessThreshold,
-		dbCfg.CircuitBreakerTimeout,
-		dbCfg.CircuitBreakerHalfOpenMax,
-		logger,
-	)
-	return &NotificationRepository{
-		db:             db,
-		retryConfig:    retryConfig,
-		circuitBreaker: circuitBreaker,
-	}
-}
-
 // Create inserts a new notification into the database
 func (r *NotificationRepository) Create(ctx context.Context, target string, message string) (*model.Notification, error) {
+	ctx, span := r.observability.Trace.Tracer("notification_repository").Start(ctx, "Create")
+	defer span.End()
+
+	start := time.Now()
+
 	if r.db == nil {
+		r.errorsCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "create"),
+			attribute.String("error_type", "db_not_initialized"),
+		))
+		span.SetStatus(codes.Error, "Database connection not initialized")
+		span.RecordError(fmt.Errorf("database connection not initialized"))
+
 		return nil, fmt.Errorf("database connection not initialized")
 	}
 
 	// Generate a new UUID for the notification
 	id, err := uuid.NewV4()
 	if err != nil {
+		r.errorsCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "create"),
+			attribute.String("error_type", "uuid_generation"),
+		))
+		span.SetStatus(codes.Error, "Failed to generate UUID")
+		span.RecordError(fmt.Errorf("failed to generate UUID: %w", err))
 		return nil, fmt.Errorf("failed to generate UUID: %w", err)
 	}
 
@@ -78,16 +162,48 @@ func (r *NotificationRepository) Create(ctx context.Context, target string, mess
 		return execErr
 	})
 
+	duration := time.Since(start).Seconds()
 	if err != nil {
+		r.errorsCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "create"),
+			attribute.String("error_type", "insert_failed"),
+		))
+		r.durationHistogram.Record(ctx, duration, metric.WithAttributes(
+			attribute.String("operation", "create"),
+			attribute.String("status", "error"),
+		))
+		span.SetStatus(codes.Error, "Failed to insert notification")
+		span.RecordError(fmt.Errorf("failed to insert notification: %w", err))
 		return nil, fmt.Errorf("failed to insert notification: %w", err)
 	}
 
+	r.queriesCounter.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("operation", "create"),
+		attribute.String("status", "success"),
+	))
+	r.durationHistogram.Record(ctx, duration, metric.WithAttributes(
+		attribute.String("operation", "create"),
+		attribute.String("status", "success"),
+	))
+
+	span.SetStatus(codes.Ok, "")
 	return notification, nil
 }
 
 // GetByID retrieves a notification by its ID
 func (r *NotificationRepository) GetByID(ctx context.Context, id [16]byte) (*model.Notification, error) {
+	_, span := r.observability.Trace.Tracer("notification_repository").Start(ctx, "GetByID")
+	defer span.End()
+
+	start := time.Now()
+
 	if r.db == nil {
+		r.errorsCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "get_by_id"),
+			attribute.String("error_type", "db_not_initialized"),
+		))
+		span.SetStatus(codes.Error, "Database connection not initialized")
+		span.RecordError(fmt.Errorf("database connection not initialized"))
 		return nil, fmt.Errorf("database connection not initialized")
 	}
 
@@ -139,12 +255,30 @@ func (r *NotificationRepository) GetByID(ctx context.Context, id [16]byte) (*mod
 		return cbErr
 	})
 
+	duration := time.Since(start).Seconds()
 	if err != nil {
+		r.errorsCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "get_by_id"),
+			attribute.String("error_type", "query_failed"),
+		))
+		r.durationHistogram.Record(ctx, duration, metric.WithAttributes(
+			attribute.String("operation", "get_by_id"),
+			attribute.String("status", "error"),
+		))
 		if err.Error() == "notification not found" {
 			return nil, err
 		}
 		return nil, fmt.Errorf("failed to get notification: %w", err)
 	}
+
+	r.queriesCounter.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("operation", "get_by_id"),
+		attribute.String("status", "success"),
+	))
+	r.durationHistogram.Record(ctx, duration, metric.WithAttributes(
+		attribute.String("operation", "get_by_id"),
+		attribute.String("status", "success"),
+	))
 
 	return result.(*model.Notification), nil
 }
@@ -152,6 +286,10 @@ func (r *NotificationRepository) GetByID(ctx context.Context, id [16]byte) (*mod
 // ListByTarget retrieves all notifications for a given target
 func (r *NotificationRepository) ListByTarget(ctx context.Context, target string) ([]*model.Notification, error) {
 	if r.db == nil {
+		_, span := r.observability.Trace.Tracer("notification_repository").Start(ctx, "ListByTarget")
+		defer span.End()
+		span.SetStatus(codes.Error, "Database connection not initialized")
+		span.RecordError(fmt.Errorf("database connection not initialized"))
 		return nil, fmt.Errorf("database connection not initialized")
 	}
 

@@ -139,6 +139,21 @@ func main() {
 		"timeout_seconds", cfg.WhatsApp.Timeout.Seconds(),
 	)
 
+	// Add app name to O11 configuration
+	configO11 := &config.O11Config{
+		TracerEndpoint: cfg.O11.TracerEndpoint,
+		PrometheusPath: cfg.O11.PrometheusPath,
+		ServiceName:    appName,
+	}
+
+	// Validate O11 configuration
+	if err := configO11.Validate(); err != nil {
+		log.Error("Invalid O11 configuration", "error", err)
+		os.Exit(1)
+	}
+
+	cfg.O11 = *configO11
+
 	// Set up OpenTelemetry providers.
 	otelShutdown, observabilityInst, otelErr := o11.SetupOTelSDK(ctx, &cfg.O11)
 	if otelErr != nil {
@@ -170,7 +185,19 @@ func main() {
 	defer db.Close()
 
 	// Initialize notification repository
-	notificationRepo := repository.NewNotificationRepositoryWithRetry(db, &cfg.Database, log)
+	notificationRepo := &repository.NotificationRepositoryConfig{
+		DB:            db,
+		Log:           log,
+		Observability: &observabilityInst,
+		DBConfig:      &cfg.Database,
+	}
+
+	notificationRepoObject, errNotif := notificationRepo.NewNotificationRepository()
+	if errNotif != nil {
+		log.Error("Failed to initialize notification repository", "error", errNotif)
+		os.Exit(1)
+	}
+
 	log.Info("Notification repository initialized with resilience patterns",
 		"retry_enabled", true,
 		"circuit_breaker_enabled", true,
@@ -181,17 +208,28 @@ func main() {
 
 	// Initialize WhatsApp service and client
 	log.Info("Initializing WhatsApp client...", "timeout", cfg.WhatsApp.Timeout)
-	whatsAppService := services.NewWhatsAppService(log, cfg.WhatsApp).
-		WithNotificationRepository(notificationRepo)
+	whatsAppService := services.WhatsAppServiceConfig{
+		Log:            log,
+		WhatsAppConfig: &cfg.WhatsApp,
+		Observability:  &observabilityInst,
+	}
+
+	whatsappServiceObject, errWhatsApp := whatsAppService.NewWhatsAppService()
+	if errWhatsApp != nil {
+		log.Error("Failed to initialize WhatsApp service", "error", errWhatsApp)
+		os.Exit(1)
+	}
+
+	whatsappServiceObject.WithNotificationRepository(notificationRepoObject)
 
 	// TODO: Change whatsapp_store.db to a configurable path and ensure it is created with appropriate permissions before running the app
-	whatsAppErr := whatsAppService.Initialize(ctx, "./whatsapp_store.db")
+	whatsAppErr := whatsappServiceObject.Initialize(ctx, "./whatsapp_store.db")
 	if whatsAppErr != nil {
 		log.Error("Failed to initialize WhatsApp service", "error", whatsAppErr)
 		os.Exit(1)
 	}
 
-	whatsAppService.Start(ctx)
+	whatsappServiceObject.Start(ctx)
 	log.Info("WhatsApp client is ready")
 
 	// Build app with all dependencies injected
@@ -205,8 +243,7 @@ func main() {
 			AppName:   appName,
 		}).
 		WithBasePath("/api/v1").
-		WithWhatsAppService(whatsAppService).
-		WithNotificationRepository(notificationRepo)
+		WithWhatsAppService(whatsappServiceObject)
 
 	// Run the application
 	errApp := app.Run()
@@ -218,5 +255,5 @@ func main() {
 	log.Info("Application terminated")
 
 	// Cleanup: disconnect WhatsApp client
-	whatsAppService.Disconnect()
+	whatsappServiceObject.Disconnect()
 }

@@ -16,7 +16,9 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 )
 
 type ObservabilityInst struct {
@@ -55,7 +57,7 @@ func SetupOTelSDK(ctx context.Context, config *config.O11Config) (func(context.C
 
 	// Set up trace provider.
 	if config.TracerEndpoint != "" {
-		tracerProvider, err := newTracerProvider(ctx, config.TracerEndpoint)
+		tracerProvider, err := newTracerProvider(ctx, config.TracerEndpoint, config.ServiceName)
 		if err != nil {
 			handleErr(err)
 			return shutdown, observabilityInst, err
@@ -108,7 +110,7 @@ func newPropagator() propagation.TextMapPropagator {
 	)
 }
 
-func newTracerProvider(ctx context.Context, tracerEndpoint string) (*trace.TracerProvider, error) {
+func newTracerProvider(ctx context.Context, tracerEndpoint string, serviceName string) (*trace.TracerProvider, error) {
 	// traceExporter, err := stdouttrace.New(stdouttrace.WithPrettyPrint())
 	// if err != nil {
 	// 	return nil, err
@@ -122,10 +124,28 @@ func newTracerProvider(ctx context.Context, tracerEndpoint string) (*trace.Trace
 		return nil, err
 	}
 
+	// Use provided service name or default to "whatsapp-bot"
+	svcName := serviceName
+	if svcName == "" {
+		svcName = "whatsapp-bot"
+	}
+
+	// Create a resource that identifies this service
+	res, err := resource.New(ctx,
+		resource.WithAttributes(
+			semconv.ServiceName(svcName),
+		),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	tracerProvider := trace.NewTracerProvider(
 		trace.WithBatcher(traceExporter,
 			// Default is 5s. Set to 1s for demonstrative purposes.
 			trace.WithBatchTimeout(time.Second)),
+		trace.WithSampler(trace.AlwaysSample()),
+		trace.WithResource(res),
 	)
 	return tracerProvider, nil
 }

@@ -36,7 +36,7 @@ type TokenHandler struct {
 
 // NewTokenHandler creates a new token handler
 func (c *TokenHandlerConfig) NewTokenHandler() (*TokenHandler, error) {
-	handlerCalls, err := c.Observability.MeterProvider.Meter("token_handler").Int64Counter("token_handler_calls", metric.WithDescription("Number of calls to the token handler"))
+	handlerCalls, err := c.Observability.MeterProvider.Meter(o11.TokenHandlerMeter).Int64Counter("token_handler_calls", metric.WithDescription("Number of calls to the token handler"))
 	if err != nil {
 		c.Log.Error("Failed to create token handler counter", "error", err)
 		return nil, err
